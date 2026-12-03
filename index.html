@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>出门打舞萌</title>
+  </head>
+  <body>
+    <div id="game-root">
+      <div id="canvas-container"></div>
+
+      <!-- Subtle screen feedback -->
+      <div id="fx-splat" class="fx-layer"></div>
+      <div id="fx-stink" class="fx-layer"></div>
+
+      <!-- Loading -->
+      <div id="screen-loading" class="screen active">
+        <div class="loading-box">
+          <div class="loading-name">出门打舞萌</div>
+          <div class="loading-track"><div id="loading-bar-fill" class="loading-fill"></div></div>
+          <div id="loading-text" class="loading-sub">加载场景与模型 0%</div>
+        </div>
+      </div>
+
+      <!-- Title -->
+      <div id="screen-title" class="screen">
+        <div class="title-panel">
+          <h1 class="title-heading">出门打舞萌</h1>
+          <p class="title-lead">
+            起床下楼去便利店买点补给，穿过红绿灯路口进商场机厅打把舞萌。
+            只要走动周围就会冒蛆，踩死爆浆给金币但掉 SAN，变种蛆更难缠也更值钱。
+          </p>
+
+          <div class="key-list">
+            <div><kbd>WASD</kbd> 移动</div>
+            <div><kbd>鼠标</kbd> 锁定视角</div>
+            <div><kbd>Shift</kbd> 跑</div>
+            <div><kbd>Space</kbd> 跳 / 重踩</div>
+            <div><kbd>E</kbd> 交互</div>
+            <div><kbd>V</kbd> 切换人称</div>
+            <div><kbd>1-4</kbd> 吃东西</div>
+            <div><kbd>P</kbd> 暂停</div>
+          </div>
+
+          <div class="title-btns">
+            <button id="btn-start" class="btn-solid">起床出门</button>
+            <button id="btn-title-mute" class="btn-outline">声音：开</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HUD -->
+      <div id="hud" class="hud hidden">
+        <div class="hud-tl">
+          <div class="hud-meta">
+            <span id="hud-day" class="hud-day">第 1 天</span>
+            <span id="hud-clock" class="hud-clock">09:10 · 晴</span>
+          </div>
+          <div id="hud-task" class="hud-task">起床下楼出门</div>
+        </div>
+
+        <div class="hud-tr">
+          <div class="minimap-wrap">
+            <canvas id="minimap-canvas" width="168" height="168"></canvas>
+          </div>
+          <div class="hud-tools">
+            <button id="btn-hud-mute" class="hud-mini-btn">声音</button>
+            <button id="btn-hud-pause" class="hud-mini-btn">暂停</button>
+          </div>
+        </div>
+
+        <div id="crosshair" class="crosshair hidden"></div>
+        <div id="interact-prompt" class="interact-prompt hidden"></div>
+        <div id="float-feedback" class="float-feedback"></div>
+        <div id="lock-hint" class="lock-hint">点击画面锁定视角（滚轮调远近 · V 切第一人称）</div>
+        <div id="toast-msg" class="toast-msg hidden"></div>
+
+        <div class="hud-bl">
+          <div class="stat-box">
+            <div class="stat-top">
+              <span class="stat-label">SAN</span>
+              <span id="hud-san-val" class="stat-num">100</span>
+            </div>
+            <div class="bar-track"><div id="hud-san-bar" class="bar-fill san"></div></div>
+            <div class="bar-track thin"><div id="hud-stam-bar" class="bar-fill stam"></div></div>
+
+            <div class="stat-bottom">
+              <div class="coin-readout">¥ <strong id="hud-coins">10</strong></div>
+              <div id="hud-mask-row" class="gear-tag hidden">面具 <span id="hud-mask-val">25</span></div>
+              <div id="hud-glove-badge" class="gear-tag hidden">手套</div>
+              <div id="hud-boost-badge" class="gear-tag boost hidden">提速</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-bc">
+          <div id="quickbar" class="quickbar"></div>
+        </div>
+      </div>
+
+      <!-- Convenience Store Modal -->
+      <div id="screen-shop" class="screen modal-backdrop">
+        <div class="receipt-card">
+          <div class="receipt-head">
+            <div>
+              <div class="receipt-title">好邻便利店</div>
+              <div class="receipt-sub">买完按 E 或点离开，机厅投币记得留 2 块</div>
+            </div>
+            <div id="shop-coins" class="receipt-coins">¥ 10</div>
+          </div>
+          <div id="shop-list" class="shop-list"></div>
+          <div id="shop-msg" class="shop-msg"></div>
+          <div class="receipt-foot">
+            <button id="btn-shop-close" class="btn-solid">买好了，出门 (E)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- maimai DX Minigame Modal -->
+      <div id="screen-maimai" class="screen modal-backdrop dark">
+        <div class="maimai-wrap">
+          <div class="maimai-top">
+            <span class="maimai-label">maimai DX</span>
+            <span id="mai-pct" class="maimai-pct">0.00%</span>
+            <button id="btn-mai-quit" class="hud-mini-btn">离开机台</button>
+          </div>
+          <div class="mai-prog-track"><div id="mai-prog-fill" class="mai-prog-fill"></div></div>
+          <canvas id="maimai-canvas" width="460" height="460"></canvas>
+          <div class="maimai-help">点击外圈按钮 / 键盘 Q W E D C X Z A / 空格键也能直接打</div>
+        </div>
+      </div>
+
+      <!-- Pause Modal -->
+      <div id="screen-pause" class="screen modal-backdrop">
+        <div class="simple-card">
+          <h2 class="card-title">已暂停</h2>
+          <div class="card-col-btns">
+            <button id="btn-resume" class="btn-solid">继续</button>
+            <button id="btn-pause-retry" class="btn-outline">重开今天</button>
+            <button id="btn-pause-title" class="btn-text">回主界面</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Day Clear Modal -->
+      <div id="screen-day-clear" class="screen modal-backdrop">
+        <div class="simple-card wide">
+          <div id="clear-day" class="card-kicker">第 1 天出勤完成</div>
+          <div class="clear-hero">
+            <span id="clear-rank" class="clear-rank">SSS</span>
+            <span id="clear-pct" class="clear-pct">100.2400%</span>
+          </div>
+          <div class="clear-grid">
+            <div><span>最大连击</span><strong id="clear-combo">0</strong></div>
+            <div><span>路上踩蛆</span><strong id="clear-stomped">0 只</strong></div>
+            <div><span>今日消费</span><strong id="clear-spent">¥ 0</strong></div>
+            <div><span>剩余零钱</span><strong id="clear-coins">¥ 0</strong></div>
+          </div>
+          <div class="card-row-btns">
+            <button id="btn-next-day" class="btn-solid">回家睡觉，明天继续</button>
+            <button id="btn-clear-title" class="btn-outline">主界面</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Game Over Modal -->
+      <div id="screen-gameover" class="screen modal-backdrop">
+        <div class="simple-card">
+          <h2 id="go-title" class="card-title">心态崩了</h2>
+          <p id="go-desc" class="card-desc"></p>
+          <div id="go-stat" class="card-stat"></div>
+          <div class="card-col-btns">
+            <button id="btn-retry" class="btn-solid">重新起床</button>
+            <button id="btn-go-title" class="btn-text">回主界面</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
