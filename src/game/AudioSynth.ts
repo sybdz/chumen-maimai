@@ -580,4 +580,338 @@ export class AudioSynth {
       osc.stop(t + 0.38);
     });
   }
+
+  /** Heavy concrete wall swinging open on hinges + plaster crumble! */
+  public playWallOpen(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.42);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 420;
+    g.gain.setValueAtTime(0.32, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.48);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(650, now);
+      bp.frequency.linearRampToValueAtTime(280, now + 0.45);
+      bp.Q.value = 1.4;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.28, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      src.start(now, 0, 0.5);
+    }
+  }
+
+  /** Locked welded front door rattle */
+  public playDoorLocked(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    for (let i = 0; i < 2; i++) {
+      const t = now + i * 0.085;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(140 - i * 25, t);
+      osc.frequency.exponentialRampToValueAtTime(65, t + 0.06);
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.08);
+    }
+  }
+
+  /** Q-key suction pulse whoosh */
+  private lastSuctionTime = 0;
+  public playSuctionPulse(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastSuctionTime < 0.14) return;
+    this.lastSuctionTime = now;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.11);
+    g.gain.setValueAtTime(0.09, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.14);
+  }
+
+  /** Stove summon metallic drop clang! */
+  public playStoveDrop(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    for (const f of [320, 585, 890]) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.88, now + 0.28);
+      g.gain.setValueAtTime(0.16, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.30);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now);
+      osc.stop(now + 0.32);
+    }
+  }
+
+  /** Cooking oil sizzle burst (滋啦啦!) */
+  private lastSizzleTime = 0;
+  public playSizzle(): void {
+    const r = this.ensureReady();
+    if (!r || !this.noiseBuffer) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastSizzleTime < 0.18) return;
+    this.lastSizzleTime = now;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 3200;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    src.connect(hp);
+    hp.connect(g);
+    g.connect(out);
+    src.start(now, Math.random() * 0.6, 0.24);
+  }
+
+  /** Ding! Cooked maggot meat ready! */
+  public playCookDone(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    for (const [f, d] of [
+      [880, 0],
+      [1318.5, 0.08],
+      [1760, 0.16],
+    ] as const) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now + d);
+      g.gain.setValueAtTime(0.18, now + d);
+      g.gain.exponentialRampToValueAtTime(0.001, now + d + 0.28);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(now + d);
+      osc.stop(now + d + 0.3);
+    }
+  }
+
+  /** Roaring flamethrower jet tick */
+  private lastFlameTime = 0;
+  public playFlameJet(): void {
+    const r = this.ensureReady();
+    if (!r || !this.noiseBuffer) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastFlameTime < 0.085) return;
+    this.lastFlameTime = now;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(520 + Math.random() * 240, now);
+    bp.Q.value = 1.2;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(out);
+    src.start(now, Math.random() * 0.6, 0.16);
+  }
+
+  /** Iconic multi-step metallic Transformer shift ("库咔库咔咔!") */
+  private lastTransformTime = 0;
+  public playTransform(toBot: boolean): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastTransformTime < 0.16) return;
+    this.lastTransformTime = now;
+
+    const steps = toBot ? [260, 440, 310, 590, 740] : [680, 490, 360, 220];
+    steps.forEach((f, idx) => {
+      const t = now + idx * 0.06;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t);
+      osc.frequency.exponentialRampToValueAtTime(f * (toBot ? 1.28 : 0.72), t + 0.055);
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = f * 2;
+      bp.Q.value = 3.5;
+      g.gain.setValueAtTime(0.16, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 0.07);
+    });
+  }
+
+  /** Heavy Transformer metallic punch clang! */
+  private lastPunchTime = 0;
+  public playMechPunch(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastPunchTime < 0.1) return;
+    this.lastPunchTime = now;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(190, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+    g.gain.setValueAtTime(0.28, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.17);
+  }
+
+  /** Huge Michael Bay Explosion when a Transformer touches fire! */
+  private lastBoomTime = 0;
+  public playExplosion(scale = 1.0): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    if (now - this.lastBoomTime < 0.07) return;
+    this.lastBoomTime = now;
+
+    const sub = ctx.createOscillator();
+    const sg = ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(125, now);
+    sub.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    sg.gain.setValueAtTime(Math.min(0.55, 0.42 * scale), now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    sub.connect(sg);
+    sg.connect(out);
+    sub.start(now);
+    sub.stop(now + 0.65);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1400, now);
+      lp.frequency.exponentialRampToValueAtTime(160, now + 0.58);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(Math.min(0.45, 0.34 * scale), now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      src.connect(lp);
+      lp.connect(ng);
+      ng.connect(out);
+      src.start(now, 0, 0.62);
+    }
+  }
+
+  /** Building shattering & magnetic reassembly rumble */
+  public playBuildingCollapse(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(85, now);
+    osc.frequency.exponentialRampToValueAtTime(22, now + 0.85);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 260;
+    g.gain.setValueAtTime(0.38, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + 0.95);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const lp2 = ctx.createBiquadFilter();
+      lp2.type = 'lowpass';
+      lp2.frequency.setValueAtTime(950, now);
+      lp2.frequency.exponentialRampToValueAtTime(140, now + 0.85);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.32, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+      src.connect(lp2);
+      lp2.connect(ng);
+      ng.connect(out);
+      src.start(now, 0, 0.92);
+    }
+  }
+
+  /** Sacred divine chord when Hunger hits 0 -> Super Invincible Giant Maggot! */
+  public playSacredAscension(): void {
+    const r = this.ensureReady();
+    if (!r) return;
+    const { ctx, out } = r;
+    const now = ctx.currentTime;
+    const chord = [261.63, 329.63, 392.0, 523.25, 659.25, 783.99];
+    chord.forEach((f, idx) => {
+      const t = now + idx * 0.055;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.16, t + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 1.15);
+      osc.connect(g);
+      g.connect(out);
+      osc.start(t);
+      osc.stop(t + 1.2);
+    });
+  }
 }

@@ -1,73 +1,142 @@
 export type MaggotType = 'basic' | 'fat' | 'jumper' | 'stink';
 
 export type ConsumableId = 'latiao' | 'iced_tea' | 'sausage' | 'onigiri';
-export type ShopItemId = ConsumableId | 'gas_mask' | 'gloves';
+export type ShopCategory = 'cooking' | 'gear' | 'food';
+export type ShopItemId =
+  | 'stove'
+  | 'flamethrower'
+  | 'cumin_spice'
+  | 'vacuum_amp'
+  | 'maggot_pill'
+  | ConsumableId
+  | 'gloves';
 
 export interface ShopItem {
   id: ShopItemId;
   name: string;
+  icon: string;
+  tag: string;
+  category: ShopCategory;
   price: number;
   summary: string;
-  kind: 'consumable' | 'gear';
+  kind: 'summon' | 'weapon' | 'buff' | 'upgrade' | 'instant' | 'consumable' | 'gear';
   slotIndex?: number;
-  sanRestore?: number;
+  hungerRestore?: number;
   staminaRestore?: number;
   speedBoostSec?: number;
-  maskCharges?: number;
+  buffDurationSec?: number;
 }
 
 export const SHOP_ITEMS: ShopItem[] = [
   {
+    id: 'stove',
+    name: '燃气灶和平底锅',
+    icon: '🍳',
+    tag: '放置',
+    category: 'cooking',
+    price: 2,
+    summary: '在面前放一个燃气灶和铁锅，按 Q 把吸到的蛆放上去烤',
+    kind: 'summon',
+  },
+  {
+    id: 'flamethrower',
+    name: '喷火器',
+    icon: '🔥',
+    tag: '工具',
+    category: 'cooking',
+    price: 6,
+    summary: '按住左键或 F 喷火，可以直接烤蛆',
+    kind: 'weapon',
+  },
+  {
+    id: 'cumin_spice',
+    name: '孜然粉',
+    icon: '🧂',
+    tag: '35秒',
+    category: 'gear',
+    price: 4,
+    summary: '35 秒内烤出的蛆肉带孜然，吃着更管饱',
+    kind: 'buff',
+    buffDurationSec: 35,
+  },
+  {
+    id: 'vacuum_amp',
+    name: '吸蛆增幅器',
+    icon: '🌀',
+    tag: '升级',
+    category: 'gear',
+    price: 8,
+    summary: '按 Q 吸蛆范围更大，最多同时吸 35 只',
+    kind: 'upgrade',
+  },
+  {
+    id: 'maggot_pill',
+    name: '变蛆丸',
+    icon: '💊',
+    tag: '消耗品',
+    category: 'gear',
+    price: 5,
+    summary: '吃了饥饿值归零，直接变成大蛆',
+    kind: 'instant',
+  },
+  {
     id: 'latiao',
     name: '大辣片',
+    icon: '🌶️',
+    tag: '按 1',
+    category: 'food',
     price: 2,
-    summary: '解馋，恢复 14 SAN',
+    summary: '恢复 20 饥饿',
     kind: 'consumable',
     slotIndex: 0,
-    sanRestore: 14,
+    hungerRestore: 20,
   },
   {
     id: 'iced_tea',
     name: '冰红茶',
+    icon: '🧋',
+    tag: '按 2',
+    category: 'food',
     price: 3,
-    summary: '回 10 SAN，20秒移速提升',
+    summary: '恢复 15 饥饿和 45 体力，20 秒移速提升',
     kind: 'consumable',
     slotIndex: 1,
-    sanRestore: 10,
-    staminaRestore: 40,
+    hungerRestore: 15,
+    staminaRestore: 45,
     speedBoostSec: 20,
   },
   {
     id: 'sausage',
     name: '黑椒烤肠',
+    icon: '🌭',
+    tag: '按 3',
+    category: 'food',
     price: 4,
-    summary: '回 22 SAN，体力回满',
+    summary: '恢复 32 饥饿，体力回满',
     kind: 'consumable',
     slotIndex: 2,
-    sanRestore: 22,
+    hungerRestore: 32,
     staminaRestore: 100,
   },
   {
     id: 'onigiri',
     name: '金枪鱼饭团',
+    icon: '🍙',
+    tag: '按 4',
+    category: 'food',
     price: 6,
-    summary: '管饱，回 40 SAN 并回满体力',
+    summary: '恢复 55 饥饿，体力回满',
     kind: 'consumable',
     slotIndex: 3,
-    sanRestore: 40,
+    hungerRestore: 55,
     staminaRestore: 100,
-  },
-  {
-    id: 'gas_mask',
-    name: '劳保防毒面具',
-    price: 10,
-    summary: '戴上后踩蛆和毒气掉 SAN 少 75%（耐久 25 次）',
-    kind: 'gear',
-    maskCharges: 25,
   },
   {
     id: 'gloves',
     name: '白棉手套',
+    icon: '🧤',
+    tag: '装备',
+    category: 'gear',
     price: 5,
     summary: '打舞萌不手滑，判定更宽',
     kind: 'gear',
@@ -78,7 +147,7 @@ export interface DayConfig {
   day: number;
   timeLabel: string;
   weatherLabel: string;
-  spawnDistMeters: number; // Walking distance interval to trigger maggot spawns!
+  spawnDistMeters: number;
   spawnBatchMin: number;
   spawnBatchMax: number;
   maxActiveMaggots: number;
@@ -105,18 +174,18 @@ const BASE_DAYS: DayConfig[] = [
     day: 1,
     timeLabel: '09:10',
     weatherLabel: '晴',
-    spawnDistMeters: 1.55,
+    spawnDistMeters: 1.45,
     spawnBatchMin: 1,
-    spawnBatchMax: 2,
-    maxActiveMaggots: 95,
-    typeWeights: { basic: 0.62, fat: 0.15, jumper: 0.14, stink: 0.09 },
+    spawnBatchMax: 3,
+    maxActiveMaggots: 110,
+    typeWeights: { basic: 0.60, fat: 0.16, jumper: 0.15, stink: 0.09 },
     trafficCount: 28,
     carSpeedScale: 1.0,
     skyTop: 0x5c9ce6,
     skyBottom: 0xe6eff8,
     fogColor: 0xdce6f0,
     fogNear: 75,
-    fogFar: 255,
+    fogFar: 265,
     sunColor: 0xfff5e0,
     sunIntensity: 2.35,
     sunPos: [48, 72, 36],
@@ -130,18 +199,18 @@ const BASE_DAYS: DayConfig[] = [
     day: 2,
     timeLabel: '10:35',
     weatherLabel: '多云',
-    spawnDistMeters: 1.32,
-    spawnBatchMin: 1,
+    spawnDistMeters: 1.25,
+    spawnBatchMin: 2,
     spawnBatchMax: 3,
-    maxActiveMaggots: 115,
-    typeWeights: { basic: 0.50, fat: 0.19, jumper: 0.18, stink: 0.13 },
-    trafficCount: 34,
+    maxActiveMaggots: 125,
+    typeWeights: { basic: 0.48, fat: 0.20, jumper: 0.19, stink: 0.13 },
+    trafficCount: 32,
     carSpeedScale: 1.08,
     skyTop: 0x7392b0,
     skyBottom: 0xd7dfe6,
     fogColor: 0xcbd4dc,
     fogNear: 70,
-    fogFar: 240,
+    fogFar: 250,
     sunColor: 0xf4f7ff,
     sunIntensity: 2.05,
     sunPos: [30, 80, -25],
@@ -155,18 +224,18 @@ const BASE_DAYS: DayConfig[] = [
     day: 3,
     timeLabel: '14:20',
     weatherLabel: '闷热',
-    spawnDistMeters: 1.15,
+    spawnDistMeters: 1.10,
     spawnBatchMin: 2,
-    spawnBatchMax: 3,
-    maxActiveMaggots: 130,
-    typeWeights: { basic: 0.42, fat: 0.21, jumper: 0.20, stink: 0.17 },
-    trafficCount: 38,
-    carSpeedScale: 1.14,
+    spawnBatchMax: 4,
+    maxActiveMaggots: 140,
+    typeWeights: { basic: 0.42, fat: 0.22, jumper: 0.20, stink: 0.16 },
+    trafficCount: 36,
+    carSpeedScale: 1.15,
     skyTop: 0x6e9bc2,
     skyBottom: 0xf2dfc2,
     fogColor: 0xe3d7c3,
     fogNear: 68,
-    fogFar: 235,
+    fogFar: 245,
     sunColor: 0xffe4b8,
     sunIntensity: 2.45,
     sunPos: [-35, 76, -40],
@@ -180,18 +249,18 @@ const BASE_DAYS: DayConfig[] = [
     day: 4,
     timeLabel: '17:50',
     weatherLabel: '傍晚',
-    spawnDistMeters: 1.0,
+    spawnDistMeters: 0.96,
     spawnBatchMin: 2,
     spawnBatchMax: 4,
-    maxActiveMaggots: 145,
-    typeWeights: { basic: 0.36, fat: 0.22, jumper: 0.21, stink: 0.21 },
-    trafficCount: 42,
-    carSpeedScale: 1.20,
+    maxActiveMaggots: 155,
+    typeWeights: { basic: 0.36, fat: 0.23, jumper: 0.21, stink: 0.20 },
+    trafficCount: 40,
+    carSpeedScale: 1.22,
     skyTop: 0x3b4d78,
     skyBottom: 0xe8986b,
     fogColor: 0xc88a72,
     fogNear: 62,
-    fogFar: 220,
+    fogFar: 230,
     sunColor: 0xffa870,
     sunIntensity: 2.2,
     sunPos: [-70, 34, -30],
@@ -212,19 +281,19 @@ export function getDayConfig(day: number): DayConfig {
   return {
     day,
     timeLabel: isEvening ? '19:15' : '08:40',
-    weatherLabel: isEvening ? '晚高峰' : '阴天',
-    spawnDistMeters: Math.max(0.78, 0.95 - extra * 0.05),
+    weatherLabel: isEvening ? '晚上' : '阴天',
+    spawnDistMeters: Math.max(0.76, 0.92 - extra * 0.05),
     spawnBatchMin: 2,
     spawnBatchMax: Math.min(5, 4 + Math.floor(extra / 2)),
-    maxActiveMaggots: Math.min(165, 145 + extra * 6),
+    maxActiveMaggots: Math.min(170, 155 + extra * 5),
     typeWeights: { basic: 0.32, fat: 0.23, jumper: 0.23, stink: 0.22 },
-    trafficCount: Math.min(48, 42 + extra * 2),
-    carSpeedScale: Math.min(1.38, 1.20 + extra * 0.04),
+    trafficCount: Math.min(44, 40 + extra * 2),
+    carSpeedScale: Math.min(1.38, 1.22 + extra * 0.04),
     skyTop: isEvening ? 0x1d2740 : 0x5b6c7d,
     skyBottom: isEvening ? 0x574c6b : 0xb8c3cc,
     fogColor: isEvening ? 0x383c54 : 0xaeb8c2,
     fogNear: 58,
-    fogFar: 210,
+    fogFar: 220,
     sunColor: isEvening ? 0xb8c4ff : 0xe5ecf5,
     sunIntensity: isEvening ? 1.35 : 1.9,
     sunPos: isEvening ? [-45, 42, -55] : [40, 70, 30],
@@ -248,7 +317,7 @@ export const CITY_GRID = {
     minX: -116,
     maxX: 116,
     minZ: -201,
-    maxZ: 40,
+    maxZ: 44,
   },
   HOME: {
     minX: -52,
@@ -266,17 +335,7 @@ export const CITY_GRID = {
     doorMaxX: -42.4,
     bedPos: { x: -49.2, y: 3.96, z: 26.45 },
     spawnPos: { x: -46.8, y: 3.96, z: 24.4 },
-  },
-  SHOP: {
-    minX: -27,
-    maxX: -14,
-    minZ: 13,
-    maxZ: 25,
-    floorY: 0.16,
-    roofY: 4.16,
-    doorMinX: -22.6,
-    doorMaxX: -18.4,
-    counterInteractPos: { x: -20.5, y: 0.16, z: 18.6 },
+    wallExit1F: { x: -40.8, y: 0.16, z: 14.0 },
   },
   MALL: {
     minX: 18,
@@ -301,19 +360,27 @@ export const CITY_GRID = {
 };
 
 export const GAME_CONSTANTS = {
-  WALK_SPEED: 6.4,
-  SPRINT_SPEED: 10.2,
+  WALK_SPEED: 6.6,
+  SPRINT_SPEED: 10.6,
+  GIANT_MAGGOT_WALK_SPEED: 8.6,
+  GIANT_MAGGOT_SPRINT_SPEED: 13.8,
   SPEED_BOOST_MULT: 1.28,
-  GOO_SPEED_MULT: 0.56, // Sticky slowdown when stepping in burst Fat-maggot slime!
-  JUMP_VELOCITY: 7.4,
+  GOO_SPEED_MULT: 0.58,
+  JUMP_VELOCITY: 7.5,
+  GIANT_JUMP_VELOCITY: 9.8,
   GRAVITY: 21.0,
-  MAX_SAN: 100,
+  MAX_HUNGER: 100,
+  HUNGER_PASSIVE_DRAIN: 1.55,
+  HUNGER_SPRINT_DRAIN: 3.1,
+  HUNGER_STINK_DRAIN: 5.5,
+  HUNGER_PUNCH_LOSS: 11.0,
+  HUNGER_RECOVER_HUMAN: 24,
   MAX_STAMINA: 100,
-  STARTING_COINS: 10,
-  DAILY_ALLOWANCE: 4,
+  STARTING_COINS: 16,
+  DAILY_ALLOWANCE: 6,
   MAIMAI_COST: 2,
-  TELEGRAPH_SEC: 0.1, // Exact 0.1s telegraph before maggot pops out!
-  MAGGOT_SPAWN_MIN_R: 3.2, // Never spawn right at protagonist's center/feet!
+  TELEGRAPH_SEC: 0.1,
+  MAGGOT_SPAWN_MIN_R: 3.2,
   MAGGOT_SPAWN_MAX_R: 8.8,
   MAGGOT_COIN_REWARD: {
     basic: 1,
@@ -321,11 +388,13 @@ export const GAME_CONSTANTS = {
     fat: 3,
     stink: 4,
   } as Record<MaggotType, number>,
-  MAGGOT_SAN_LOSS: {
-    basic: 3.0,
-    jumper: 4.5,
-    fat: 5.5,
-    stink: 8.5,
-  } as Record<MaggotType, number>,
-  GAS_MASK_DAMAGE_MULT: 0.25,
+  SUCTION_RADIUS_BASE: 9.8,
+  SUCTION_RADIUS_AMP: 16.5,
+  SUCTION_CAP_BASE: 18,
+  SUCTION_CAP_AMP: 35,
+  FLAME_RANGE: 9.2,
+  FLAME_CONE_COS: Math.cos(0.46), // ~26 deg half-angle cone!
+  MEAT_HUNGER_REGULAR: 30,
+  MEAT_HUNGER_SPICED: 55,
+  MEAT_HUNGER_GIANT: 100,
 };

@@ -18,8 +18,6 @@ export interface LoadedAssets {
     bus: THREE.Group;
     van: THREE.Group;
   };
-  trafficLight: THREE.Group;
-  pedSignal: THREE.Group;
   streetlamp: THREE.Group;
   tree: THREE.Group;
   busStop: THREE.Group;
@@ -31,10 +29,6 @@ export interface LoadedAssets {
   nightstand: THREE.Group;
   desk: THREE.Group;
   wardrobe: THREE.Group;
-  shelf: THREE.Group;
-  fridge: THREE.Group;
-  counter: THREE.Group;
-  clerk: THREE.Group;
   arcadeMaimai: THREE.Group;
   arcadeClaw: THREE.Group;
   arcadeRacer: THREE.Group;
@@ -58,8 +52,6 @@ const MODEL_PATHS = {
   car_suv: './models/car_suv.glb',
   car_bus: './models/car_bus.glb',
   car_van: './models/car_van.glb',
-  trafficLight: './models/prop_traffic_light.glb',
-  pedSignal: './models/prop_ped_signal.glb',
   streetlamp: './models/prop_streetlamp.glb',
   tree: './models/prop_tree.glb',
   busStop: './models/prop_bus_stop.glb',
@@ -71,10 +63,6 @@ const MODEL_PATHS = {
   nightstand: './models/prop_nightstand.glb',
   desk: './models/prop_desk.glb',
   wardrobe: './models/prop_wardrobe.glb',
-  shelf: './models/prop_shelf.glb',
-  fridge: './models/prop_fridge.glb',
-  counter: './models/prop_counter.glb',
-  clerk: './models/npc_clerk.glb',
   arcadeMaimai: './models/arcade_maimai.glb',
   arcadeClaw: './models/arcade_claw.glb',
   arcadeRacer: './models/arcade_racer.glb',
@@ -112,7 +100,6 @@ export class AssetLoader {
     root.updateMatrixWorld(true);
     const fullBox = new THREE.Box3().setFromObject(root);
     const lengthSpan = Math.max(0.35, fullBox.max.z - fullBox.min.z);
-    // Center geometry around physics body center (so rigid body rotation rotates around body centroid!)
     const center = new THREE.Vector3();
     fullBox.getCenter(center);
 
@@ -163,8 +150,6 @@ export class AssetLoader {
         bus: loaded.car_bus!,
         van: loaded.car_van!,
       },
-      trafficLight: loaded.trafficLight!,
-      pedSignal: loaded.pedSignal!,
       streetlamp: loaded.streetlamp!,
       tree: loaded.tree!,
       busStop: loaded.busStop!,
@@ -176,10 +161,6 @@ export class AssetLoader {
       nightstand: loaded.nightstand!,
       desk: loaded.desk!,
       wardrobe: loaded.wardrobe!,
-      shelf: loaded.shelf!,
-      fridge: loaded.fridge!,
-      counter: loaded.counter!,
-      clerk: loaded.clerk!,
       arcadeMaimai: loaded.arcadeMaimai!,
       arcadeClaw: loaded.arcadeClaw!,
       arcadeRacer: loaded.arcadeRacer!,

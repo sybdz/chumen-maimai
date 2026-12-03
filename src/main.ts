@@ -15,6 +15,7 @@ const ui = new UIManager({
   onReturnTitle: () => engine.returnToTitle(),
   onTogglePause: () => engine.togglePause(),
   onToggleMute: () => engine.toggleMute(),
+  onOpenShop: () => engine.openShop(),
   onBuyItem: (id) => engine.buyShopItem(id),
   onCloseShop: () => engine.closeShop(),
   onUseConsumable: (id) => engine.useConsumable(id),
@@ -26,14 +27,12 @@ engine = new GameEngine(container, minimapCanvas, maimaiCanvas, {
   onStateChange: (state) => ui.setState(state),
   onHudUpdate: (hud) => ui.updateHud(hud),
   onToast: (msg, tone) => ui.showToast(msg, tone),
-  onFloatFeedback: (coinsDelta, sanDelta, label) => ui.showFloatFeedback(coinsDelta, sanDelta, label),
-  onSplatFlash: (isStink) => ui.flashSplat(isStink),
+  onFloatFeedback: (coinsDelta, label) => ui.showFloatFeedback(coinsDelta, label),
+  onSplatFlash: (kind) => ui.flashSplat(kind),
   onDayClear: (summary) => ui.renderDayClear(summary),
-  onGameOver: (summary) => ui.renderGameOver(summary),
   onMaimaiHud: (pct, combo, prog) => ui.updateMaimaiHud(pct, combo, prog),
 });
 
-// Expose clean debug hook on window for automated verification only
 (window as unknown as { __GAME__?: GameEngine }).__GAME__ = engine;
 
 engine.init().catch((err) => {

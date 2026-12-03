@@ -2,7 +2,7 @@ import * as CANNON from 'cannon-es';
 import * as THREE from 'three';
 import type { LoadedAssets } from './AssetLoader';
 import type { AudioSynth } from './AudioSynth';
-import type { BuiltCityWorld } from './CityWorld';
+import type { BuiltCityWorld, ColliderBox } from './CityWorld';
 import { CITY_GRID, type DayConfig, GAME_CONSTANTS, type MaggotType } from './config';
 import type { ParticleSystem } from './ParticleSystem';
 import type { TrafficVehicle } from './TrafficSystem';
@@ -14,7 +14,7 @@ interface PendingTelegraph {
   y: number;
   z: number;
   elapsed: number;
-  duration: number; // Exact 0.10s!
+  duration: number;
   ringMesh: THREE.Mesh;
   domeMesh: THREE.Mesh;
 }
@@ -23,7 +23,13 @@ interface MaggotEntity {
   id: number;
   type: MaggotType;
   alive: boolean;
+  captured: boolean;
+  orbitAngle: number;
+  orbitRadius: number;
+  orbitHeight: number;
+  burnProgress: number;
   body: CANNON.Body;
+  bodyInWorld: boolean;
   radius: number;
   stompRadius: number;
   baseScale: number;
@@ -36,6 +42,10 @@ interface MaggotEntity {
   hopTimer: number;
   hitCooldown: number;
   yaw: number;
+  // Used when orbiting player in captured state
+  cx: number;
+  cy: number;
+  cz: number;
 }
 
 interface SplatDecal {
@@ -47,8 +57,8 @@ interface SplatDecal {
   x: number;
   y: number;
   z: number;
-  isStickyGoo: boolean; // Fat maggot sticky goo slows player!
-  isToxicCloud: boolean; // Stink maggot lingering toxic gas cloud!
+  isStickyGoo: boolean;
+  isToxicCloud: boolean;
   effectRadius: number;
   particleTick: number;
 }
@@ -64,64 +74,46 @@ interface TypePool {
 export interface MaggotUpdateResult {
   stompedCount: number;
   coinsEarned: number;
-  rawSanLoss: number;
-  stinkAuraTick: number;
+  stinkHungerDrain: number;
   inStickyGoo: boolean;
   jumperHitKnockX: number;
   jumperHitKnockZ: number;
-  jumperSanLoss: number;
   cameraShake: number;
   stompTypes: MaggotType[];
+  newlyCaptured: number;
 }
 
 const MAGGOT_TYPES: MaggotType[] = ['basic', 'fat', 'jumper', 'stink'];
 
-/**
- * Real 3D Rigid-Body Physics Maggot System powered by cannon-es:
- *  - Spawns ANYTIME the protagonist walks/moves (indoors & outdoors!) within a tight radius + exact 0.10s telegraph
- *  - Full 3D rigid body physics including 2F wood floor, staircase slope, sidewalks, walls, and vehicle punts
- *  - Variant special powers & higher coin rewards:
- *      basic  (+1 币): swarms toward protagonist
- *      jumper (+2 币): telegraphed aerial pounce leap that bumps & startles protagonist if not stomped
- *      fat    (+3 币): bursts into sticky slowdown goo + splits out 2 mini maggots flying outward
- *      stink  (+4 币): emits live toxic aura ring + leaves a lingering 6.5s toxic cloud on death (countered by Gas Mask!)
- */
 export class MaggotPhysicsSystem {
   private scene: THREE.Scene;
   private audio: AudioSynth;
   private particles: ParticleSystem;
   private uniforms: WormShaderUniforms = { uTime: { value: 0 } };
 
-  // cannon-es Physics World
   private physWorld: CANNON.World;
   private maggotMat: CANNON.Material;
   private worldMat: CANNON.Material;
   private staticBodies: CANNON.Body[] = [];
+  private colliderBodyMap = new Map<ColliderBox, CANNON.Body>();
 
-  // Visual instanced pools
   private pools: Record<MaggotType, TypePool>;
   private activeMaggots: MaggotEntity[] = [];
   private nextId = 1;
 
-  // 0.1s Telegraph visuals
   private pendingSpawns: PendingTelegraph[] = [];
   private telegraphRingGeo: THREE.RingGeometry;
   private telegraphDomeGeo: THREE.SphereGeometry;
   private telegraphRingMat: THREE.MeshBasicMaterial;
   private telegraphDomeMat: THREE.MeshStandardMaterial;
 
-  // Stink live aura rings pool (for up to 16 active stink maggots)
   private stinkRings: THREE.Mesh[] = [];
-
-  // Ground splatter / sticky goo / toxic cloud decal pool
   private splatPool: SplatDecal[] = [];
   private splatCursor = 0;
 
-  // Movement-driven spawner accumulator
   private walkDistAccum = 0;
   public totalStompedToday = 0;
 
-  // Scratch math
   private dummyPos = new THREE.Vector3();
   private dummyQuat = new THREE.Quaternion();
   private dummyScale = new THREE.Vector3();
@@ -134,7 +126,6 @@ export class MaggotPhysicsSystem {
     this.audio = audio;
     this.particles = particles;
 
-    // 1. Setup cannon-es 3D rigid body world
     this.physWorld = new CANNON.World();
     this.physWorld.gravity.set(0, -18.5, 0);
     this.physWorld.broadphase = new CANNON.SAPBroadphase(this.physWorld);
@@ -156,7 +147,6 @@ export class MaggotPhysicsSystem {
       })
     );
 
-    // Base road plane at Y = 0
     const groundBody = new CANNON.Body({
       type: CANNON.Body.STATIC,
       material: this.worldMat,
@@ -165,18 +155,17 @@ export class MaggotPhysicsSystem {
     groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
     this.physWorld.addBody(groundBody);
 
-    // 2. Setup GPU-Instanced Meshes with Wriggle Vertex Shader
     const pulseColors: Record<MaggotType, number> = {
-      basic: 0xe6e0b8,
-      fat: 0xf2c8a2,
+      basic: 0xff9f1c,
+      fat: 0xff7b00,
       jumper: 0xffd24c,
       stink: 0x62f238,
     };
     const poolCaps: Record<MaggotType, number> = {
-      basic: 150,
-      fat: 55,
-      jumper: 55,
-      stink: 45,
+      basic: 160,
+      fat: 60,
+      jumper: 60,
+      stink: 50,
     };
 
     const poolsObj = {} as Record<MaggotType, TypePool>;
@@ -209,7 +198,6 @@ export class MaggotPhysicsSystem {
     }
     this.pools = poolsObj;
 
-    // 3. Setup 0.1s Telegraph Ground Ring & Emerging Bump Geometries
     this.telegraphRingGeo = new THREE.RingGeometry(0.18, 0.38, 20);
     this.telegraphDomeGeo = new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55);
     this.telegraphRingMat = new THREE.MeshBasicMaterial({
@@ -225,7 +213,6 @@ export class MaggotPhysicsSystem {
       opacity: 0.78,
     });
 
-    // 4. Stink Maggot Live Toxic Aura Rings (pool of 16)
     const auraGeo = new THREE.RingGeometry(2.65, 2.95, 32);
     const auraMat = new THREE.MeshBasicMaterial({
       color: 0x56e034,
@@ -242,7 +229,6 @@ export class MaggotPhysicsSystem {
       this.stinkRings.push(ring);
     }
 
-    // 5. Organic Splatter / Goo / Toxic Cloud Decal Pool (90 decals)
     const splatTex = this.createSplatTexture();
     const splatGeo = new THREE.PlaneGeometry(1.0, 1.0);
     for (let i = 0; i < 90; i++) {
@@ -282,7 +268,6 @@ export class MaggotPhysicsSystem {
     c.height = 128;
     const ctx = c.getContext('2d')!;
     ctx.clearRect(0, 0, 128, 128);
-
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(64, 64, 30, 0, Math.PI * 2);
@@ -306,14 +291,13 @@ export class MaggotPhysicsSystem {
     return tex;
   }
 
-  /** Sync static sidewalks, walls, 2F home floor slabs, and staircase ramp into cannon-es */
   public syncStaticWorld(world: BuiltCityWorld): void {
     for (const b of this.staticBodies) {
       this.physWorld.removeBody(b);
     }
     this.staticBodies.length = 0;
+    this.colliderBodyMap.clear();
 
-    // 1. Raised sidewalks & 1F building floors
     for (const s of world.sidewalkSlabs) {
       const hx = (s.maxX - s.minX) * 0.5;
       const hy = (s.maxY - s.minY) * 0.5;
@@ -328,9 +312,8 @@ export class MaggotPhysicsSystem {
       this.staticBodies.push(body);
     }
 
-    // 2. Walls, buildings, AND 2F home bedroom floor slabs (up to roof Y = 7.6!)
     for (const c of world.colliders) {
-      if (c.physicsStatic === false) continue;
+      if (c.physicsStatic === false || c.disabled) continue;
       if (c.minY > 7.6 || c.maxY < 0.25) continue;
       const hx = Math.max(0.05, (c.maxX - c.minX) * 0.5);
       const hy = Math.max(0.06, (c.maxY - c.minY) * 0.5);
@@ -343,14 +326,14 @@ export class MaggotPhysicsSystem {
       body.addShape(new CANNON.Box(new CANNON.Vec3(hx, hy, hz)));
       this.physWorld.addBody(body);
       this.staticBodies.push(body);
+      this.colliderBodyMap.set(c, body);
     }
 
-    // 3. Home wooden staircase tilted physics ramp (so maggots physically tumble down the stairs!)
     const H = CITY_GRID.HOME;
     const runZ = H.stairTopZ - H.stairBottomZ;
     const riseY = H.floor2Y - H.floor1Y;
     const slopeLen = Math.hypot(runZ, riseY);
-    const slopeAngle = Math.atan2(riseY, runZ); // rises toward +Z -> rotate around X by -slopeAngle!
+    const slopeAngle = Math.atan2(riseY, runZ);
     const rampBody = new CANNON.Body({
       type: CANNON.Body.STATIC,
       material: this.worldMat,
@@ -366,9 +349,17 @@ export class MaggotPhysicsSystem {
     this.staticBodies.push(rampBody);
   }
 
+  public disableColliderBody(c: ColliderBox): void {
+    const body = this.colliderBodyMap.get(c);
+    if (body) {
+      this.physWorld.removeBody(body);
+      this.colliderBodyMap.delete(c);
+    }
+  }
+
   public resetDay(): void {
     for (const m of this.activeMaggots) {
-      this.physWorld.removeBody(m.body);
+      if (m.bodyInWorld) this.physWorld.removeBody(m.body);
     }
     this.activeMaggots.length = 0;
     for (const t of MAGGOT_TYPES) {
@@ -382,10 +373,7 @@ export class MaggotPhysicsSystem {
     }
     this.pendingSpawns.length = 0;
 
-    for (const r of this.stinkRings) {
-      r.visible = false;
-    }
-
+    for (const r of this.stinkRings) r.visible = false;
     for (const sp of this.splatPool) {
       sp.active = false;
       sp.mesh.visible = false;
@@ -397,6 +385,107 @@ export class MaggotPhysicsSystem {
 
   public getActiveCount(): number {
     return this.activeMaggots.length;
+  }
+
+  public getCapturedCount(): number {
+    let n = 0;
+    for (let i = 0; i < this.activeMaggots.length; i++) {
+      if (this.activeMaggots[i].alive && this.activeMaggots[i].captured) n++;
+    }
+    return n;
+  }
+
+  /** Toss all Q-captured orbiting maggots (plus any nearby loose maggots) onto a frying pan! */
+  public tossCapturedToStove(stovePos: THREE.Vector3, playerPos: THREE.Vector3): number {
+    let tossed = 0;
+    for (let i = 0; i < this.activeMaggots.length; i++) {
+      const m = this.activeMaggots[i];
+      if (!m.alive) continue;
+      const nearbyLoose =
+        !m.captured && Math.hypot(m.body.position.x - playerPos.x, m.body.position.z - playerPos.z) < 5.5 && tossed < 8;
+
+      if (m.captured || nearbyLoose) {
+        const from = m.captured
+          ? new THREE.Vector3(m.cx, m.cy, m.cz)
+          : new THREE.Vector3(m.body.position.x, m.body.position.y, m.body.position.z);
+        this.particles.emitSuctionWisp(from, new THREE.Vector3(stovePos.x, stovePos.y + 1.2, stovePos.z));
+        m.alive = false;
+        m.captured = false;
+        if (m.bodyInWorld) {
+          this.physWorld.removeBody(m.body);
+          m.bodyInWorld = false;
+        }
+        tossed++;
+      }
+    }
+    return tossed;
+  }
+
+  /** Roast free-roaming maggots inside a Flamethrower cone -> returns positions where cooked 蛆肉 pops out! */
+  public roastMaggotsInCone(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    range: number,
+    coneCos: number,
+    dt: number
+  ): { roastedPositions: THREE.Vector3[]; coinsEarned: number } {
+    const roastedPositions: THREE.Vector3[] = [];
+    let coinsEarned = 0;
+    for (let i = 0; i < this.activeMaggots.length; i++) {
+      const m = this.activeMaggots[i];
+      if (!m.alive || m.captured) continue;
+      const bp = m.body.position;
+      const dx = bp.x - origin.x;
+      const dy = bp.y + 0.15 - origin.y;
+      const dz = bp.z - origin.z;
+      const dist = Math.hypot(dx, dy, dz);
+      if (dist > range + 0.6) continue;
+      const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / Math.max(0.01, dist);
+      if (dot >= coneCos - 0.12 || dist < 1.8) {
+        m.burnProgress += dt * 2.5;
+        m.pulse = Math.min(1, 0.35 + m.burnProgress * 0.75);
+        if (Math.random() < 0.25) {
+          this.particles.emitWhiteSmoke(new THREE.Vector3(bp.x, bp.y + 0.2, bp.z), 1, 0.2, 0.65);
+        }
+        if (m.burnProgress >= 1.0) {
+          m.alive = false;
+          if (m.bodyInWorld) {
+            this.physWorld.removeBody(m.body);
+            m.bodyInWorld = false;
+          }
+          roastedPositions.push(new THREE.Vector3(bp.x, bp.y + 0.2, bp.z));
+          coinsEarned += GAME_CONSTANTS.MAGGOT_COIN_REWARD[m.type];
+          this.totalStompedToday++;
+          this.particles.emitWhiteSmoke(new THREE.Vector3(bp.x, bp.y + 0.3, bp.z), 5, 0.35, 0.9);
+          this.audio.playSizzle();
+        }
+      }
+    }
+    return { roastedPositions, coinsEarned };
+  }
+
+  /** Explosions instantly roast maggots caught in the fireball into tasty meat! */
+  public roastMaggotsInRadius(center: THREE.Vector3, radius: number): { roastedPositions: THREE.Vector3[]; coinsEarned: number } {
+    const roastedPositions: THREE.Vector3[] = [];
+    let coinsEarned = 0;
+    for (let i = 0; i < this.activeMaggots.length; i++) {
+      const m = this.activeMaggots[i];
+      if (!m.alive || m.captured) continue;
+      const bp = m.body.position;
+      if (Math.hypot(bp.x - center.x, bp.z - center.z) < radius) {
+        m.alive = false;
+        if (m.bodyInWorld) {
+          this.physWorld.removeBody(m.body);
+          m.bodyInWorld = false;
+        }
+        if (roastedPositions.length < 4) {
+          roastedPositions.push(new THREE.Vector3(bp.x, bp.y + 0.3, bp.z));
+        }
+        coinsEarned += GAME_CONSTANTS.MAGGOT_COIN_REWARD[m.type];
+        this.totalStompedToday++;
+      }
+    }
+    return { roastedPositions, coinsEarned };
   }
 
   private rollType(dayCfg: DayConfig): MaggotType {
@@ -427,7 +516,7 @@ export class MaggotPhysicsSystem {
       y,
       z,
       elapsed: 0,
-      duration: GAME_CONSTANTS.TELEGRAPH_SEC, // Exact 0.10s!
+      duration: GAME_CONSTANTS.TELEGRAPH_SEC,
       ringMesh,
       domeMesh,
     });
@@ -446,7 +535,10 @@ export class MaggotPhysicsSystem {
     if (pool.activeList.length >= pool.maxCount) {
       const oldest = pool.activeList.shift()!;
       oldest.alive = false;
-      this.physWorld.removeBody(oldest.body);
+      if (oldest.bodyInWorld) {
+        this.physWorld.removeBody(oldest.body);
+        oldest.bodyInWorld = false;
+      }
     }
 
     let radius = 0.14 * scaleMult;
@@ -510,7 +602,13 @@ export class MaggotPhysicsSystem {
       id: this.nextId++,
       type,
       alive: true,
+      captured: false,
+      orbitAngle: Math.random() * Math.PI * 2,
+      orbitRadius: 1.05 + Math.random() * 0.65,
+      orbitHeight: 0.95 + Math.random() * 0.9,
+      burnProgress: 0,
       body,
+      bodyInWorld: true,
       radius,
       stompRadius,
       baseScale,
@@ -523,6 +621,9 @@ export class MaggotPhysicsSystem {
       hopTimer: 0.75 + Math.random() * 0.75,
       hitCooldown: 0.35,
       yaw,
+      cx: x,
+      cy: groundY + 0.5,
+      cz: z,
     };
 
     pool.activeList.push(entity);
@@ -545,11 +646,11 @@ export class MaggotPhysicsSystem {
 
     if (type === 'fat') {
       d.life = 8.5;
-      d.targetScale = 3.4; // Wide sticky slime puddle!
+      d.targetScale = 3.4;
       d.effectRadius = 1.65;
     } else if (type === 'stink') {
       d.life = 7.0;
-      d.targetScale = 2.9; // Lingering toxic bile pool!
+      d.targetScale = 2.9;
       d.effectRadius = 2.4;
     } else {
       d.life = 14.0;
@@ -590,24 +691,27 @@ export class MaggotPhysicsSystem {
     playerVel: THREE.Vector3,
     playerMovedDist: number,
     vehicles: readonly TrafficVehicle[],
-    allowSpawning: boolean
+    allowSpawning: boolean,
+    suctionActive: boolean,
+    suctionAmp: boolean,
+    playerIsGiantMaggot: boolean,
+    giantSeismicSlam: boolean
   ): MaggotUpdateResult {
     this.uniforms.uTime.value += dt;
 
     const result: MaggotUpdateResult = {
       stompedCount: 0,
       coinsEarned: 0,
-      rawSanLoss: 0,
-      stinkAuraTick: 0,
+      stinkHungerDrain: 0,
       inStickyGoo: false,
       jumperHitKnockX: 0,
       jumperHitKnockZ: 0,
-      jumperSanLoss: 0,
       cameraShake: 0,
       stompTypes: [],
+      newlyCaptured: 0,
     };
 
-    // 1. Universal Walk-Triggered Random Radius Spawner (spawns ANYWHERE whenever protagonist moves!)
+    // 1. Universal Walk-Triggered Maggot Spawner
     if (allowSpawning && playerMovedDist > 0.002) {
       this.walkDistAccum += playerMovedDist;
       if (
@@ -619,22 +723,18 @@ export class MaggotPhysicsSystem {
           dayCfg.spawnBatchMin +
           Math.floor(Math.random() * (dayCfg.spawnBatchMax - dayCfg.spawnBatchMin + 1));
 
-        // Predict protagonist position slightly ahead so running never blindly steps straight onto fresh spawns!
         const predX = playerPos.x + playerVel.x * 0.30;
         const predZ = playerPos.z + playerVel.z * 0.30;
 
         for (let b = 0; b < batch; b++) {
-          let spawned = false;
           for (let attempt = 0; attempt < 12; attempt++) {
             const ang = Math.random() * Math.PI * 2;
-            // First 8 tries use full spacious ring (3.2m..8.8m); fallback tries slightly smaller (2.5m..5.5m) for tight rooms/stairs
             const minR = attempt < 8 ? GAME_CONSTANTS.MAGGOT_SPAWN_MIN_R : 2.5;
             const maxR = attempt < 8 ? GAME_CONSTANTS.MAGGOT_SPAWN_MAX_R : 5.5;
             const r = minR + Math.random() * (maxR - minR);
             const sx = playerPos.x + Math.cos(ang) * r;
             const sz = playerPos.z + Math.sin(ang) * r;
 
-            // Strictly keep clear of protagonist's center AND immediate forward running footstep path!
             if (Math.hypot(sx - predX, sz - predZ) < (attempt < 8 ? 3.0 : 2.3)) continue;
             if (world.isMaggotSpawnBlocked(sx, sz, playerPos.y)) continue;
 
@@ -643,15 +743,13 @@ export class MaggotPhysicsSystem {
 
             const type = this.rollType(dayCfg);
             this.queueTelegraphSpawn(type, sx, sy, sz);
-            spawned = true;
             break;
           }
-          void spawned;
         }
       }
     }
 
-    // 2. Advance Exact 0.10s Telegraphs -> Pop Out Real Physics Maggots!
+    // 2. Advance 0.10s Telegraphs
     for (let i = this.pendingSpawns.length - 1; i >= 0; i--) {
       const tg = this.pendingSpawns[i];
       tg.elapsed += dt;
@@ -667,29 +765,86 @@ export class MaggotPhysicsSystem {
       }
     }
 
-    // 3. Apply Crawling / Variant Jumping / Vehicle-Impact Forces before Physics Step
+    // 3. Apply Crawling / Q-Key Vortex Suction / Vehicle-Impact Forces
+    const suctionRadius = suctionAmp ? GAME_CONSTANTS.SUCTION_RADIUS_AMP : GAME_CONSTANTS.SUCTION_RADIUS_BASE;
+    const suctionCap = suctionAmp ? GAME_CONSTANTS.SUCTION_CAP_AMP : GAME_CONSTANTS.SUCTION_CAP_BASE;
+    let capturedCount = this.getCapturedCount();
+    const orbitPlayerCenter = new THREE.Vector3(playerPos.x, playerPos.y + 1.2, playerPos.z);
+
     for (let i = 0; i < this.activeMaggots.length; i++) {
       const m = this.activeMaggots[i];
       if (!m.alive) continue;
       if (m.hitCooldown > 0) m.hitCooldown -= dt;
 
+      // Orbiting Q-Captured Maggots!
+      if (m.captured) {
+        m.orbitAngle += dt * (4.2 + (m.id % 5) * 0.4);
+        const rad = m.orbitRadius + (playerIsGiantMaggot ? 0.85 : 0);
+        const tx = playerPos.x + Math.cos(m.orbitAngle) * rad;
+        const ty = playerPos.y + m.orbitHeight + Math.sin(this.uniforms.uTime.value * 5 + m.phase) * 0.22;
+        const tz = playerPos.z + Math.sin(m.orbitAngle) * rad;
+        m.cx += (tx - m.cx) * Math.min(1, dt * 14);
+        m.cy += (ty - m.cy) * Math.min(1, dt * 14);
+        m.cz += (tz - m.cz) * Math.min(1, dt * 14);
+        m.yaw = m.orbitAngle + Math.PI * 0.5;
+        m.scale = Math.min(m.baseScale, m.scale + dt * 4);
+        continue;
+      }
+
       const bp = m.body.position;
       const bv = m.body.velocity;
-
       const dx = playerPos.x - bp.x;
       const dz = playerPos.z - bp.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq > 34 * 34 || bp.y < -5) {
+      if (distSq > 38 * 38 || bp.y < -5) {
         m.alive = false;
-        this.physWorld.removeBody(m.body);
+        if (m.bodyInWorld) {
+          this.physWorld.removeBody(m.body);
+          m.bodyInWorld = false;
+        }
         continue;
       }
 
       const dist = Math.sqrt(distSq);
+
+      // Q-KEY MAGGOT SUCTION VORTEX!
+      if (suctionActive && dist < suctionRadius && capturedCount < suctionCap) {
+        const dy = playerPos.y + 1.15 - bp.y;
+        const d3 = Math.max(0.15, Math.hypot(dx, dy, dz));
+        const pull = 22.0;
+        // Spiral inward velocity
+        const nx = dx / d3;
+        const ny = dy / d3;
+        const nz = dz / d3;
+        bv.x += (nx * pull - nz * 6.5 - bv.x * 2.5) * dt * 2.5;
+        bv.y += (ny * pull + 4.5 - bv.y * 2.0) * dt * 2.5;
+        bv.z += (nz * pull + nx * 6.5 - bv.z * 2.5) * dt * 2.5;
+
+        if (Math.random() < 0.14) {
+          this.particles.emitSuctionWisp(new THREE.Vector3(bp.x, bp.y, bp.z), orbitPlayerCenter);
+        }
+
+        if (d3 < (playerIsGiantMaggot ? 2.6 : 1.95)) {
+          m.captured = true;
+          m.cx = bp.x;
+          m.cy = bp.y;
+          m.cz = bp.z;
+          m.orbitAngle = Math.atan2(bp.z - playerPos.z, bp.x - playerPos.x);
+          if (m.bodyInWorld) {
+            this.physWorld.removeBody(m.body);
+            m.bodyInWorld = false;
+          }
+          capturedCount++;
+          result.newlyCaptured++;
+          this.audio.playSuctionPulse();
+          continue;
+        }
+      }
+
       const groundY = world.getGroundHeight(bp.x, bp.z, bp.y);
       const nearGround = bp.y <= groundY + m.radius + 0.22;
 
-      if (nearGround && dist > 0.22 && dist < 20) {
+      if (nearGround && dist > 0.22 && dist < 20 && !suctionActive) {
         const dirX = dx / dist;
         const dirZ = dz / dist;
         const crawlForce = m.type === 'fat' ? 3.2 : m.type === 'jumper' ? 2.1 : 1.85;
@@ -706,7 +861,6 @@ export class MaggotPhysicsSystem {
           bv.z *= s;
         }
 
-        // VARIANT POWER — Jumper Maggot: telegraphed pounce leap directly toward protagonist!
         if (m.type === 'jumper' && dist < 8.5) {
           m.hopTimer -= dt;
           m.pulse = m.hopTimer < 0.25 ? 0.85 : 0.15;
@@ -719,23 +873,19 @@ export class MaggotPhysicsSystem {
         }
       }
 
-      // Moving vehicles physically punt/launch maggots!
+      // Moving vehicles punt maggots!
       if (bp.y < 1.2) {
         for (let vi = 0; vi < vehicles.length; vi++) {
           const car = vehicles[vi];
-          if (car.speed < 1.5) continue;
-          const hx = car.axis === 'x' ? car.halfLen : car.halfWid;
-          const hz = car.axis === 'z' ? car.halfLen : car.halfWid;
-          if (Math.abs(bp.x - car.x) < hx + m.radius && Math.abs(bp.z - car.z) < hz + m.radius) {
+          if (car.mode !== 'car' && car.mode !== 'fleeing_car') continue;
+          if (car.speed < 2.0) continue;
+          if (Math.hypot(bp.x - car.x, bp.z - car.z) < car.halfLen + m.radius) {
             const sideSign = m.id % 2 === 0 ? 1 : -1;
             const puntSpd = Math.min(20.0, car.speed * 0.45);
-            const ix = car.axis === 'x' ? car.dir * puntSpd : sideSign * 4.5;
-            const iz = car.axis === 'z' ? car.dir * puntSpd : sideSign * 4.5;
-            m.body.velocity.set(ix, 5.2 + Math.random() * 3.5, iz);
-            m.body.angularVelocity.set(
-              (Math.random() - 0.5) * 14,
-              (Math.random() - 0.5) * 14,
-              (Math.random() - 0.5) * 14
+            m.body.velocity.set(
+              Math.sin(car.yaw) * puntSpd + sideSign * 3.5,
+              5.2 + Math.random() * 3.5,
+              Math.cos(car.yaw) * puntSpd + sideSign * 3.5
             );
             break;
           }
@@ -743,10 +893,10 @@ export class MaggotPhysicsSystem {
       }
     }
 
-    // 4. Step real 3D rigid body physics simulation!
+    // 4. Step 3D physics
     this.physWorld.step(1 / 60, dt, 3);
 
-    // 5. Evaluate Stomp-to-Kill, Variant Powers & Compact Active List
+    // 5. Evaluate Stomp-to-Kill, Seismic Slam, Variant Powers & Compact Active List
     const isFallingStomp = playerVel.y < -0.9;
     const fatSplitsToSpawn: { x: number; y: number; z: number }[] = [];
     const activeStinks: MaggotEntity[] = [];
@@ -756,6 +906,11 @@ export class MaggotPhysicsSystem {
       const m = this.activeMaggots[i];
       if (!m.alive) continue;
 
+      if (m.captured) {
+        this.activeMaggots[writeIdx++] = m;
+        continue;
+      }
+
       m.age += dt;
       if (m.scale < m.baseScale) {
         m.scale = Math.min(m.baseScale, m.scale + dt * 4.5);
@@ -764,16 +919,16 @@ export class MaggotPhysicsSystem {
       const bp = m.body.position;
       const horizDist = Math.hypot(playerPos.x - bp.x, playerPos.z - bp.z);
 
-      // VARIANT POWER — Stink Maggot: live toxic aura ring draining SAN!
       if (m.type === 'stink') {
         activeStinks.push(m);
-        if (horizDist < 2.95 && Math.abs(playerPos.y - bp.y) < 1.6) {
-          result.stinkAuraTick += 5.5 * dt;
+        if (!playerIsGiantMaggot && horizDist < 2.95 && Math.abs(playerPos.y - bp.y) < 1.6) {
+          result.stinkHungerDrain += GAME_CONSTANTS.HUNGER_STINK_DRAIN * dt;
         }
       }
 
-      // VARIANT POWER — Jumper Maggot: mid-air pounce hits protagonist's body if not stomped!
       if (
+        !playerIsGiantMaggot &&
+        !suctionActive &&
         m.type === 'jumper' &&
         m.hitCooldown <= 0 &&
         horizDist < 0.68 &&
@@ -785,41 +940,41 @@ export class MaggotPhysicsSystem {
         const inv = horizDist > 0.01 ? 1 / horizDist : 1;
         const nx = (playerPos.x - bp.x) * inv;
         const nz = (playerPos.z - bp.z) * inv;
-        result.jumperHitKnockX += nx * 4.5;
-        result.jumperHitKnockZ += nz * 4.5;
-        result.jumperSanLoss += 5.0;
-        result.cameraShake = Math.max(result.cameraShake, 0.22);
-        // Rebound jumper away
+        result.jumperHitKnockX += nx * 4.2;
+        result.jumperHitKnockZ += nz * 4.2;
+        result.cameraShake = Math.max(result.cameraShake, 0.18);
         m.body.velocity.set(-nx * 4.2, 2.6, -nz * 4.2);
         this.audio.playJumperChirp();
       }
 
-      // Stomp-to-Kill check!
-      const stompDist = isFallingStomp ? m.stompRadius + 0.72 : m.stompRadius + 0.36;
-      const footHeightOk = playerPos.y <= bp.y + (isFallingStomp ? 0.85 : 0.46) && playerPos.y >= bp.y - 0.65;
+      // Stomp-to-Kill (don't stomp while sucking with Q so player can capture them cleanly!)
+      const giantSlamHit = giantSeismicSlam && horizDist < 6.0 && Math.abs(playerPos.y - bp.y) < 2.0;
+      const baseStompR = playerIsGiantMaggot ? 1.85 : isFallingStomp ? m.stompRadius + 0.72 : m.stompRadius + 0.36;
+      const footHeightOk = playerPos.y <= bp.y + (isFallingStomp || playerIsGiantMaggot ? 1.15 : 0.46) && playerPos.y >= bp.y - 0.65;
 
-      if (m.age > 0.08 && horizDist < stompDist && footHeightOk) {
+      if (!suctionActive && m.age > 0.08 && ((horizDist < baseStompR && footHeightOk) || giantSlamHit)) {
         m.alive = false;
-        this.physWorld.removeBody(m.body);
+        if (m.bodyInWorld) {
+          this.physWorld.removeBody(m.body);
+          m.bodyInWorld = false;
+        }
 
         const groundY = world.getGroundHeight(bp.x, bp.z, bp.y);
         this.spawnSplatDecal(bp.x, groundY, bp.z, m.type);
         this.particles.emitMaggotSplat(new THREE.Vector3(bp.x, groundY + 0.14, bp.z), m.type);
-        this.audio.playMaggotSplat(isFallingStomp, m.type);
+        this.audio.playMaggotSplat(isFallingStomp || playerIsGiantMaggot, m.type);
         this.audio.playCoinGain();
 
-        // VARIANT POWER — Fat Maggot bursts open and splits out 2 mini white maggots!
         if (m.type === 'fat') {
           fatSplitsToSpawn.push({ x: bp.x, y: groundY, z: bp.z });
         }
 
         this.totalStompedToday++;
         result.stompedCount++;
-        result.coinsEarned += GAME_CONSTANTS.MAGGOT_COIN_REWARD[m.type]; // basic +1, jumper +2, fat +3, stink +4!
-        result.rawSanLoss += GAME_CONSTANTS.MAGGOT_SAN_LOSS[m.type];
+        result.coinsEarned += GAME_CONSTANTS.MAGGOT_COIN_REWARD[m.type];
         result.cameraShake = Math.max(
           result.cameraShake,
-          m.type === 'fat' ? 0.24 : isFallingStomp ? 0.16 : 0.075
+          m.type === 'fat' ? 0.22 : isFallingStomp ? 0.15 : 0.06
         );
         result.stompTypes.push(m.type);
         continue;
@@ -838,7 +993,6 @@ export class MaggotPhysicsSystem {
     }
     this.activeMaggots.length = writeIdx;
 
-    // Spawn mini baby maggots bursting out of popped Fat maggots!
     for (const sp of fatSplitsToSpawn) {
       for (let k = 0; k < 2; k++) {
         const ang = Math.random() * Math.PI * 2;
@@ -848,7 +1002,7 @@ export class MaggotPhysicsSystem {
       }
     }
 
-    // 6. Update Live Stink Aura Rings
+    // 6. Stink Aura Rings
     for (let i = 0; i < this.stinkRings.length; i++) {
       const ring = this.stinkRings[i];
       if (i < activeStinks.length) {
@@ -864,7 +1018,7 @@ export class MaggotPhysicsSystem {
       }
     }
 
-    // 7. Update Splatter Decals + Sticky Fat Goo Slowdown + Lingering Stink Toxic Cloud!
+    // 7. Splatter Decals
     for (let i = 0; i < this.splatPool.length; i++) {
       const sp = this.splatPool[i];
       if (!sp.active) continue;
@@ -881,7 +1035,7 @@ export class MaggotPhysicsSystem {
         mat.opacity = 0.92 * ((sp.life - sp.age) / 2.2);
       }
 
-      if (sp.effectRadius > 0 && Math.abs(playerPos.y - sp.y) < 1.2) {
+      if (!playerIsGiantMaggot && sp.effectRadius > 0 && Math.abs(playerPos.y - sp.y) < 1.2) {
         const pd = Math.hypot(playerPos.x - sp.x, playerPos.z - sp.z);
         if (sp.isStickyGoo && pd < sp.effectRadius && playerPos.y <= sp.y + 0.35) {
           result.inStickyGoo = true;
@@ -893,13 +1047,13 @@ export class MaggotPhysicsSystem {
             this.particles.emitStinkMist(new THREE.Vector3(sp.x, sp.y + 0.15, sp.z));
           }
           if (pd < sp.effectRadius) {
-            result.stinkAuraTick += 6.5 * dt;
+            result.stinkHungerDrain += GAME_CONSTANTS.HUNGER_STINK_DRAIN * dt;
           }
         }
       }
     }
 
-    // 8. Upload Rigid-Body Transforms to GPU InstancedMeshes
+    // 8. Upload GPU Instanced Transforms
     for (const t of MAGGOT_TYPES) {
       const pool = this.pools[t];
       let write = 0;
@@ -908,18 +1062,24 @@ export class MaggotPhysicsSystem {
         if (!m.alive) continue;
         pool.activeList[write] = m;
 
-        const bp = m.body.position;
-        const bq = m.body.quaternion;
-        const groundY = world.getGroundHeight(bp.x, bp.z, bp.y);
-        const airborne = bp.y > groundY + m.radius + 0.16;
-
-        this.dummyPos.set(bp.x, bp.y, bp.z);
-        if (airborne) {
-          this.dummyQuat.set(bq.x, bq.y, bq.z, bq.w);
-        } else {
-          this.dummyQuat.set(bq.x, bq.y, bq.z, bq.w);
+        if (m.captured) {
+          this.dummyPos.set(m.cx, m.cy, m.cz);
           this.uprightQuat.setFromAxisAngle(this.yAxis, m.yaw);
-          this.dummyQuat.slerp(this.uprightQuat, 0.72);
+          this.dummyQuat.copy(this.uprightQuat);
+        } else {
+          const bp = m.body.position;
+          const bq = m.body.quaternion;
+          const groundY = world.getGroundHeight(bp.x, bp.z, bp.y);
+          const airborne = bp.y > groundY + m.radius + 0.16;
+
+          this.dummyPos.set(bp.x, bp.y, bp.z);
+          if (airborne) {
+            this.dummyQuat.set(bq.x, bq.y, bq.z, bq.w);
+          } else {
+            this.dummyQuat.set(bq.x, bq.y, bq.z, bq.w);
+            this.uprightQuat.setFromAxisAngle(this.yAxis, m.yaw);
+            this.dummyQuat.slerp(this.uprightQuat, 0.72);
+          }
         }
         this.dummyScale.setScalar(m.scale);
         this.dummyMat.compose(this.dummyPos, this.dummyQuat, this.dummyScale);

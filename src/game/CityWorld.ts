@@ -9,32 +9,10 @@ export interface ColliderBox {
   maxY: number;
   minZ: number;
   maxZ: number;
-  cameraBlock?: boolean; // default true
-  physicsStatic?: boolean; // default true for maggot cannon-es collision
-}
-
-export interface SignalMeshGroup {
-  red: THREE.Mesh[];
-  yellow: THREE.Mesh[];
-  green: THREE.Mesh[];
-}
-
-export interface PedSignalMeshGroup {
-  red: THREE.Mesh[];
-  green: THREE.Mesh[];
-}
-
-export interface IntersectionSignals {
-  ix: number;
-  iz: number;
-  // Road traffic lights for cars traveling East-West vs North-South
-  ewTraffic: SignalMeshGroup;
-  nsTraffic: SignalMeshGroup;
-  // Pedestrian crosswalk signals:
-  // crossEW = pedestrians walking N/S across the East-West road (safe during NS_GREEN!)
-  // crossNS = pedestrians walking E/W across the North-South road (safe during EW_GREEN!)
-  pedCrossEW: PedSignalMeshGroup;
-  pedCrossNS: PedSignalMeshGroup;
+  cameraBlock?: boolean;
+  physicsStatic?: boolean;
+  disabled?: boolean;
+  buildingId?: number;
 }
 
 export interface MinimapBlock {
@@ -42,17 +20,51 @@ export interface MinimapBlock {
   maxX: number;
   minZ: number;
   maxZ: number;
-  kind: 'building' | 'home' | 'shop' | 'mall' | 'park';
+  kind: 'building' | 'home' | 'mall' | 'park' | 'plaza';
+  destroyed?: boolean;
+}
+
+export interface OpenableWall {
+  id: string;
+  label: string;
+  pivot: THREE.Group;
+  interactPos: THREE.Vector3;
+  collider: ColliderBox;
+  isOpen: boolean;
+  openAngle: number;
+  targetAngle: number;
+  openSwingAngle: number;
+}
+
+export interface DestructibleBuilding {
+  id: number;
+  kind: 'resA' | 'resB' | 'comA' | 'comB';
+  mesh: THREE.Group;
+  x: number;
+  z: number;
+  hx: number;
+  hz: number;
+  height: number;
+  wallColor: number;
+  windowColor: number;
+  collider: ColliderBox;
+  minimapBlock: MinimapBlock;
+  intact: boolean;
 }
 
 export interface BuiltCityWorld {
   group: THREE.Group;
   colliders: ColliderBox[];
   sidewalkSlabs: ColliderBox[];
-  intersections: IntersectionSignals[];
   minimapBlocks: MinimapBlock[];
   maimaiTargets: THREE.Vector3[];
-  shopCounterPos: THREE.Vector3;
+  homeSealedDoorPos: THREE.Vector3;
+  openableWalls: OpenableWall[];
+  destructibleBuildings: DestructibleBuilding[];
+  openWall: (wall: OpenableWall) => boolean;
+  destroyBuilding: (b: DestructibleBuilding) => boolean;
+  resetForDay: () => void;
+  updateAnimations: (dt: number) => void;
   getGroundHeight: (x: number, z: number, refY: number) => number;
   isMaggotSpawnBlocked: (x: number, z: number, refY?: number) => boolean;
   isInsideHome2F: (x: number, z: number, y: number) => boolean;
@@ -97,12 +109,12 @@ function createSignTexture(
   ctx.fillStyle = fgHex;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = `700 ${subtext ? Math.round(h * 0.36) : Math.round(h * 0.44)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
-  ctx.fillText(text, w * 0.5, subtext ? h * 0.42 : h * 0.52);
+  ctx.font = `700 ${subtext ? Math.round(h * 0.34) : Math.round(h * 0.42)}px "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif`;
+  ctx.fillText(text, w * 0.5, subtext ? h * 0.41 : h * 0.52);
 
   if (subtext) {
     ctx.font = `600 ${Math.round(h * 0.19)}px "Noto Sans SC", system-ui, sans-serif`;
-    ctx.globalAlpha = 0.85;
+    ctx.globalAlpha = 0.88;
     ctx.fillText(subtext, w * 0.5, h * 0.76);
     ctx.globalAlpha = 1;
   }
@@ -110,6 +122,56 @@ function createSignTexture(
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
+  return tex;
+}
+
+function createFrontDoorTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 384;
+  const ctx = c.getContext('2d')!;
+
+  // Plain residential wooden door
+  ctx.fillStyle = '#6d4c36';
+  ctx.fillRect(0, 0, 256, 384);
+
+  // Outer door stile border
+  ctx.strokeStyle = '#533725';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(10, 10, 236, 364);
+
+  // Upper & lower recessed door panels
+  ctx.fillStyle = '#61422e';
+  ctx.fillRect(36, 34, 184, 140);
+  ctx.fillRect(36, 204, 184, 146);
+  ctx.strokeStyle = '#4b3121';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(36, 34, 184, 140);
+  ctx.strokeRect(36, 204, 184, 146);
+
+  // Subtle inner panel bevel
+  ctx.strokeStyle = 'rgba(255, 235, 210, 0.14)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(42, 40, 172, 128);
+  ctx.strokeRect(42, 210, 172, 134);
+
+  // Small peephole
+  ctx.beginPath();
+  ctx.arc(128, 114, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#2b241f';
+  ctx.fill();
+  ctx.strokeStyle = '#9ca3af';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Simple metallic door handle & lock plate
+  ctx.fillStyle = '#9ca3af';
+  ctx.fillRect(204, 186, 16, 44);
+  ctx.fillStyle = '#d1d5db';
+  ctx.fillRect(184, 198, 30, 8);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -122,7 +184,6 @@ function createRoadTexture(): THREE.CanvasTexture {
   ctx.fillStyle = '#32363d';
   ctx.fillRect(0, 0, 512, 512);
 
-  // Subtle asphalt grain
   for (let i = 0; i < 6000; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
@@ -131,18 +192,15 @@ function createRoadTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Solid outer edge white lines
-  ctx.fillStyle = 'rgba(235,238,242,0.82)';
+  ctx.fillStyle = 'rgba(235,238,242,0.75)';
   ctx.fillRect(10, 0, 7, 512);
   ctx.fillRect(495, 0, 7, 512);
 
-  // Double yellow centerline (4-lane road)
   ctx.fillStyle = '#e5b838';
   ctx.fillRect(247, 0, 6, 512);
   ctx.fillRect(259, 0, 6, 512);
 
-  // Dashed white lane separators at 1/4 and 3/4 width
-  ctx.fillStyle = 'rgba(235,238,242,0.78)';
+  ctx.fillStyle = 'rgba(235,238,242,0.65)';
   for (let y = 24; y < 512; y += 128) {
     ctx.fillRect(128, y, 6, 68);
     ctx.fillRect(378, y, 6, 68);
@@ -172,29 +230,18 @@ function createIntersectionTexture(): THREE.CanvasTexture {
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Zebra crosswalk stripes on all 4 edges (maps onto 22m x 22m intersection pad!)
-  ctx.fillStyle = 'rgba(238,240,242,0.88)';
-  const stripeCount = 10;
-  const start = 90;
-  const end = 422;
-  const step = (end - start) / stripeCount;
-  for (let i = 0; i < stripeCount; i++) {
-    const pos = start + i * step + 5;
-    // Top & bottom crosswalks (for crossing NS roads)
-    ctx.fillRect(pos, 18, step * 0.56, 54);
-    ctx.fillRect(pos, 440, step * 0.56, 54);
-    // Left & right crosswalks (for crossing EW roads)
-    ctx.fillRect(18, pos, 54, step * 0.56);
-    ctx.fillRect(440, pos, 54, step * 0.56);
-  }
-
-  // Crisp stop lines right outside crosswalks (on approaching right-hand side!)
-  // Canvas top = -Z (North), bottom = +Z (South), left = -X (West), right = +X (East)
-  ctx.fillStyle = 'rgba(244,246,248,0.92)';
-  ctx.fillRect(80, 4, 172, 8);    // Southbound cars approaching from North (-Z) on West (-X) lanes
-  ctx.fillRect(260, 500, 172, 8); // Northbound cars approaching from South (+Z) on East (+X) lanes
-  ctx.fillRect(4, 260, 8, 172);   // Eastbound cars approaching from West (-X) on South (+Z) lanes
-  ctx.fillRect(500, 80, 8, 172);  // Westbound cars approaching from East (+X) on North (-Z) lanes
+  // Chaotic tire skid marks in lawless intersections!
+  ctx.strokeStyle = 'rgba(14, 16, 20, 0.55)';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(256, 256, 132, 0.3, 2.4);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(256, 256, 114, 0.35, 2.35);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(276, 240, 148, 3.3, 5.2);
+  ctx.stroke();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -222,7 +269,6 @@ function createSidewalkTexture(): THREE.CanvasTexture {
     ctx.lineTo(256, i);
     ctx.stroke();
   }
-  // Subtle paving speckle
   for (let i = 0; i < 800; i++) {
     const v = 148 + Math.floor(Math.random() * 28);
     ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
@@ -316,41 +362,12 @@ function createArcadeCarpetTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function cloneSignalMeshes(root: THREE.Group, isPed: boolean): {
-  clone: THREE.Group;
-  red: THREE.Mesh[];
-  yellow: THREE.Mesh[];
-  green: THREE.Mesh[];
-} {
-  const clone = root.clone(true);
-  const red: THREE.Mesh[] = [];
-  const yellow: THREE.Mesh[] = [];
-  const green: THREE.Mesh[] = [];
-  clone.traverse((o) => {
-    if (!(o instanceof THREE.Mesh)) return;
-    if (isPed) {
-      if (o.name.includes('PedRed')) {
-        o.material = (o.material as THREE.Material).clone();
-        red.push(o);
-      } else if (o.name.includes('PedGreen')) {
-        o.material = (o.material as THREE.Material).clone();
-        green.push(o);
-      }
-    } else {
-      if (o.name.includes('LampRed')) {
-        o.material = (o.material as THREE.Material).clone();
-        red.push(o);
-      } else if (o.name.includes('LampYellow')) {
-        o.material = (o.material as THREE.Material).clone();
-        yellow.push(o);
-      } else if (o.name.includes('LampGreen')) {
-        o.material = (o.material as THREE.Material).clone();
-        green.push(o);
-      }
-    }
-  });
-  return { clone, red, yellow, green };
-}
+const BUILDING_PALETTE: Record<'resA' | 'resB' | 'comA' | 'comB', { wall: number; win: number }> = {
+  resA: { wall: 0xd9c2a3, win: 0x3a5166 },
+  resB: { wall: 0xcfd4db, win: 0x3b4d63 },
+  comA: { wall: 0xc99c7c, win: 0x2f4b66 },
+  comB: { wall: 0x8fa8c2, win: 0x1d3550 },
+};
 
 export class CityWorldBuilder {
   public build(assets: LoadedAssets): BuiltCityWorld {
@@ -359,7 +376,10 @@ export class CityWorldBuilder {
     const colliders: ColliderBox[] = [];
     const sidewalkSlabs: ColliderBox[] = [];
     const minimapBlocks: MinimapBlock[] = [];
+    const openableWalls: OpenableWall[] = [];
+    const destructibleBuildings: DestructibleBuilding[] = [];
     const rng = makeRng(2026);
+    let nextBuildingId = 1;
 
     const track = <T extends { dispose: () => void }>(d: T): T => {
       disposables.push(d);
@@ -404,13 +424,11 @@ export class CityWorldBuilder {
     const interTex = track(createIntersectionTexture());
     const swTex = track(createSidewalkTexture());
     const woodTex = track(createWoodFloorTexture());
-    const shopTileTex = track(createTileTexture('#f2f4f6', '#d8dde4'));
     const mallTileTex = track(createTileTexture('#ebe7df', '#d1cabd'));
     const arcadeCarpetTex = track(createArcadeCarpetTexture());
 
     const mBaseGround = track(new THREE.MeshStandardMaterial({ color: 0x464b52, roughness: 0.95 }));
     const mInter = track(new THREE.MeshStandardMaterial({ map: interTex, roughness: 0.85 }));
-    const mCurb = track(new THREE.MeshStandardMaterial({ color: 0xb8bcc2, roughness: 0.82 }));
     const mGrass = track(new THREE.MeshStandardMaterial({ color: 0x4f7d46, roughness: 0.94 }));
     const mBlindStrip = track(new THREE.MeshStandardMaterial({ color: 0xd9b23a, roughness: 0.78 }));
 
@@ -422,10 +440,10 @@ export class CityWorldBuilder {
     baseMesh.receiveShadow = true;
     group.add(baseMesh);
 
-    // --- 2. Road Network (3 East-West Avenues + 3 North-South Avenues) ---
-    const roadW = CITY_GRID.ROAD_HALF_W * 2; // 16m
-    const ewSpan = 380; // X from -190 to +190
-    const nsSpan = 350; // Z from -250 to +100
+    // --- 2. Road Network (NO TRAFFIC LIGHTS! Pure Free-For-All City!) ---
+    const roadW = CITY_GRID.ROAD_HALF_W * 2;
+    const ewSpan = 380;
+    const nsSpan = 350;
 
     for (const rz of CITY_GRID.ROAD_ZS) {
       const tex = track(roadTex.clone());
@@ -435,7 +453,7 @@ export class CityWorldBuilder {
       const geo = track(new THREE.PlaneGeometry(roadW, ewSpan));
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
-      m.rotation.z = Math.PI / 2; // orient along X axis
+      m.rotation.z = Math.PI / 2;
       m.position.set(0, 0.0, rz);
       m.receiveShadow = true;
       group.add(m);
@@ -454,10 +472,8 @@ export class CityWorldBuilder {
       group.add(m);
     }
 
-    // --- 3. 9 Signalized Intersections (Zebra Crosswalks + Cantilever Traffic Lights + Ped Signals) ---
-    const intersections: IntersectionSignals[] = [];
+    // Lawless intersection pads with tire skid marks (ZERO traffic lights!)
     const interGeo = track(new THREE.PlaneGeometry(21.6, 21.6));
-
     for (const ix of CITY_GRID.ROAD_XS) {
       for (const iz of CITY_GRID.ROAD_ZS) {
         const pad = new THREE.Mesh(interGeo, mInter);
@@ -465,68 +481,10 @@ export class CityWorldBuilder {
         pad.position.set(ix, 0.015, iz);
         pad.receiveShadow = true;
         group.add(pad);
-
-        const ewTraffic: SignalMeshGroup = { red: [], yellow: [], green: [] };
-        const nsTraffic: SignalMeshGroup = { red: [], yellow: [], green: [] };
-        const pedCrossEW: PedSignalMeshGroup = { red: [], green: [] };
-        const pedCrossNS: PedSignalMeshGroup = { red: [], green: [] };
-
-        // 4 cantilevered vehicle traffic lights positioned on the far-right sidewalk corner of each approach!
-        // Note: prop_traffic_light faces +Z at rotY=0 and arm extends +X (to the left when facing +Z).
-        // Let's place poles on the 4 corners (±9.2, ±9.2) rotated cleanly to face oncoming lanes:
-        const vehicleCorners: { x: number; z: number; rotY: number; axis: 'ew' | 'ns' }[] = [
-          // Facing South (+Z) for Northbound cars (-Z) on East side: pole at (+9.2, -9.2), arm extends -X into road?
-          // Wait: at rotY=0, faces +Z, arm extends +X. So pole on WEST side (-9.2) extends arm +X over road!
-          // Let's check each approach:
-          // 1) Northbound cars (moving -Z, on +X side of road) look North (-Z), so signal faces South (+Z, rotY=0) -> wait: arm goes +X, so pole at (+9.2, -9.2) with rotY=0 would put arm at +14 (off road)!
-          // Better: pole at (ix - 9.2, iz - 9.2), rotY = 0 -> faces +Z (visible to Northbound cars!), arm reaches +X from -9.2 to -4.0? Wait: pole at (+9.2, +9.2), rotY = Math.PI -> faces -Z (visible to Southbound cars!), arm extends -X from +9.2 to +4.0!
-          // Let's verify local (+X, 0, 0) rotated by rotY:
-          // rotY = 0:      front = (0,0,+1) South, arm = (+1,0,0) East -> place at SW or NW corner (ix - 9.0, iz - 9.2) -> arm goes East into road, faces South (+Z) toward Northbound cars!
-          // rotY = PI:     front = (0,0,-1) North, arm = (-1,0,0) West -> place at SE corner (ix + 9.0, iz + 9.2) -> arm goes West into road, faces North (-Z) toward Southbound cars!
-          // rotY = -PI/2:  front = (-1,0,0) West,  arm = (0,0,+1) South -> place at NE corner (ix + 9.2, iz - 9.0) -> arm goes South into road, faces West (-X) toward Eastbound cars!
-          // rotY = +PI/2:  front = (+1,0,0) East,  arm = (0,0,-1) North -> place at SW corner (ix - 9.2, iz + 9.0) -> arm goes North into road, faces East (+X) toward Westbound cars!
-          { x: ix - 9.0, z: iz - 9.2, rotY: 0, axis: 'ns' },
-          { x: ix + 9.0, z: iz + 9.2, rotY: Math.PI, axis: 'ns' },
-          { x: ix + 9.2, z: iz - 9.0, rotY: -Math.PI / 2, axis: 'ew' },
-          { x: ix - 9.2, z: iz + 9.0, rotY: Math.PI / 2, axis: 'ew' },
-        ];
-
-        for (const vc of vehicleCorners) {
-          const sig = cloneSignalMeshes(assets.trafficLight, false);
-          sig.clone.position.set(vc.x, CITY_GRID.SIDEWALK_Y, vc.z);
-          sig.clone.rotation.y = vc.rotY;
-          group.add(sig.clone);
-          const target = vc.axis === 'ew' ? ewTraffic : nsTraffic;
-          target.red.push(...sig.red);
-          target.yellow.push(...sig.yellow);
-          target.green.push(...sig.green);
-        }
-
-        // 4 Pedestrian crosswalk signals at corners so player clearly sees walk/don't-walk!
-        const pedPlacements: { x: number; z: number; rotY: number; kind: 'crossEW' | 'crossNS' }[] = [
-          // Crossing East-West road (walking N/S): look across road at opposite corner
-          { x: ix + 8.9, z: iz - 9.8, rotY: 0, kind: 'crossEW' },
-          { x: ix - 8.9, z: iz + 9.8, rotY: Math.PI, kind: 'crossEW' },
-          // Crossing North-South road (walking E/W): look across road
-          { x: ix + 9.8, z: iz + 8.9, rotY: -Math.PI / 2, kind: 'crossNS' },
-          { x: ix - 9.8, z: iz - 8.9, rotY: Math.PI / 2, kind: 'crossNS' },
-        ];
-        for (const pp of pedPlacements) {
-          const ps = cloneSignalMeshes(assets.pedSignal, true);
-          ps.clone.position.set(pp.x, CITY_GRID.SIDEWALK_Y, pp.z);
-          ps.clone.rotation.y = pp.rotY;
-          group.add(ps.clone);
-          const target = pp.kind === 'crossEW' ? pedCrossEW : pedCrossNS;
-          target.red.push(...ps.red);
-          target.green.push(...ps.green);
-        }
-
-        intersections.push({ ix, iz, ewTraffic, nsTraffic, pedCrossEW, pedCrossNS });
       }
     }
 
-    // --- 4. Raised City Block Platforms & Sidewalks ---
-    // Define every block rectangle between avenues (each avenue is 16m wide: road ±8m, sidewalk starts at ±8m!)
+    // --- 3. Raised City Block Platforms & Sidewalks ---
     const addSidewalkBlock = (minX: number, maxX: number, minZ: number, maxZ: number, isPark = false) => {
       const w = maxX - minX;
       const d = maxZ - minZ;
@@ -544,7 +502,6 @@ export class CityWorldBuilder {
       mesh.receiveShadow = true;
       group.add(mesh);
 
-      // Subtle yellow blind-guide tactile edge strips along perimeter sidewalks
       const stripInset = 1.1;
       if (w > 10 && d > 10) {
         const sTop = new THREE.Mesh(track(new THREE.PlaneGeometry(w - 3, 0.36)), mBlindStrip);
@@ -570,7 +527,6 @@ export class CityWorldBuilder {
       });
 
       if (isPark) {
-        // Lush inner grass lawn leaving 3.8m outer sidewalks + cross & diagonal walkways!
         const lawnW = w - 8.4;
         const lawnD = d - 8.4;
         const lawnGeo = track(new THREE.PlaneGeometry(lawnW, lawnD));
@@ -580,7 +536,6 @@ export class CityWorldBuilder {
         lawn.receiveShadow = true;
         group.add(lawn);
 
-        // Stone paved walking paths cutting through the park (N-S, E-W, and NE diagonal!)
         const pathMat = track(new THREE.MeshStandardMaterial({ color: 0xc2beb5, roughness: 0.85 }));
         const p1 = new THREE.Mesh(track(new THREE.PlaneGeometry(4.6, lawnD + 1.2)), pathMat);
         p1.rotation.x = -Math.PI / 2;
@@ -605,7 +560,6 @@ export class CityWorldBuilder {
       }
     };
 
-    // Interior & perimeter city blocks around the 3x3 avenues (road half-width = 8m)
     const xRanges: [number, number][] = [
       [-150, -84],
       [-68, -8],
@@ -613,33 +567,33 @@ export class CityWorldBuilder {
       [84, 150],
     ];
     const zRanges: [number, number][] = [
-      [8, 54],       // South rim (Home & Shop sit in [-68,-8] x [8,54])
-      [-68, -8],     // Mid-south (SW residential, SE Central City Park!)
-      [-144, -84],   // Mid-north (NW Commercial, NE Midtown Promenade)
-      [-216, -160],  // North rim (Grand Shopping Mall sits in [8,68] x [-216,-160]!)
+      [8, 54],
+      [-68, -8],
+      [-144, -84],
+      [-216, -160],
     ];
 
     for (let xi = 0; xi < xRanges.length; xi++) {
       for (let zi = 0; zi < zRanges.length; zi++) {
         const [x0, x1] = xRanges[xi];
         const [z0, z1] = zRanges[zi];
-        const isPark = xi === 2 && zi === 1; // Block SE: Central City Park!
+        const isPark = xi === 2 && zi === 1;
         addSidewalkBlock(x0, x1, z0, z1, isPark);
       }
     }
 
-    // --- 5. PROTAGONIST'S WALKABLE 2-STORY HOME (Bedroom Upstairs -> Stairs -> 1F Foyer -> Street!) ---
-    this.buildWalkableHome(group, assets, addBoxMesh, track, woodTex, minimapBlocks);
+    // --- 4. PROTAGONIST'S WALKABLE 2-STORY HOME ---
+    this.buildWalkableHome(group, assets, addBoxMesh, track, woodTex, colliders, openableWalls, minimapBlocks);
 
-    // --- 6. WALK-IN CORNER CONVENIENCE STORE (好邻便利店) ---
-    this.buildConvenienceStore(group, assets, addBoxMesh, track, shopTileTex, minimapBlocks);
+    // --- 5. OPEN LOT NEXT TO HOME ---
+    this.buildOpenPlaza(group, track, minimapBlocks);
 
-    // --- 7. GRAND SHOPPING MALL & ARCADE HALL (新天地广场 · 电玩城 · 舞萌 DX!) ---
+    // --- 6. GRAND SHOPPING MALL & ARCADE HALL (maimai DX still playable amid apocalypse!) ---
     this.buildShoppingMallAndArcade(group, assets, addBoxMesh, track, mallTileTex, arcadeCarpetTex, minimapBlocks);
 
-    // --- 8. POPULATE CITY BLOCKS, PARK, STREETLAMPS, TREES, BUS STOPS & SCOOTERS ---
+    // --- 7. POPULATE DESTRUCTIBLE CITY BUILDINGS & STREET PROPS ---
     const placeBuilding = (
-      tpl: THREE.Group,
+      kind: 'resA' | 'resB' | 'comA' | 'comB',
       x: number,
       z: number,
       rotY: number,
@@ -648,15 +602,19 @@ export class CityWorldBuilder {
       height: number,
       scaleY = 1.0
     ) => {
+      const tpl = assets.buildings[kind];
       const b = tpl.clone(true);
       b.position.set(x, CITY_GRID.SIDEWALK_Y, z);
       b.rotation.y = rotY;
       b.scale.set(1, scaleY, 1);
       group.add(b);
+
       const isRotated = Math.abs(Math.sin(rotY)) > 0.7;
       const hx = isRotated ? halfD : halfW;
       const hz = isRotated ? halfW : halfD;
-      colliders.push({
+      const id = nextBuildingId++;
+
+      const collider: ColliderBox = {
         minX: x - hx,
         maxX: x + hx,
         minY: CITY_GRID.SIDEWALK_Y,
@@ -665,17 +623,39 @@ export class CityWorldBuilder {
         maxZ: z + hz,
         cameraBlock: true,
         physicsStatic: true,
-      });
-      minimapBlocks.push({
+        disabled: false,
+        buildingId: id,
+      };
+      colliders.push(collider);
+
+      const minimapBlock: MinimapBlock = {
         minX: x - hx,
         maxX: x + hx,
         minZ: z - hz,
         maxZ: z + hz,
         kind: 'building',
+        destroyed: false,
+      };
+      minimapBlocks.push(minimapBlock);
+
+      const pal = BUILDING_PALETTE[kind];
+      destructibleBuildings.push({
+        id,
+        kind,
+        mesh: b,
+        x,
+        z,
+        hx,
+        hz,
+        height: height * scaleY,
+        wallColor: pal.wall,
+        windowColor: pal.win,
+        collider,
+        minimapBlock,
+        intact: true,
       });
     };
 
-    // Helper for small decorative street props with small physical collider
     const placeProp = (tpl: THREE.Group, x: number, z: number, rotY: number, radius = 0, height = 2.0, scale = 1.0) => {
       const p = tpl.clone(true);
       p.position.set(x, CITY_GRID.SIDEWALK_Y, z);
@@ -696,29 +676,28 @@ export class CityWorldBuilder {
       }
     };
 
-    // Block SW-South (around Home & Shop): West neighbor apartment + back residential blocks
-    placeBuilding(assets.buildings.resA, -60, 22, Math.PI, 7.6, 5.4, 19.5, 0.92);
-    placeBuilding(assets.buildings.resA, -56, 40, Math.PI, 7.6, 5.4, 19.5, 1.0);
-    placeBuilding(assets.buildings.resB, -28, 41, Math.PI, 8.2, 6.2, 28.0, 0.85);
+    // Block SW-South (around Home & BBQ Plaza)
+    placeBuilding('resA', -60, 22, Math.PI, 7.6, 5.4, 19.5, 0.92);
+    placeBuilding('resA', -56, 40, Math.PI, 7.6, 5.4, 19.5, 1.0);
+    placeBuilding('resB', -28, 41, Math.PI, 8.2, 6.2, 28.0, 0.85);
 
-    // Block SE-South (X: 8..68, Z: 8..54)
-    placeBuilding(assets.buildings.comA, 24, 20, Math.PI, 9.2, 6.2, 21.0, 0.95);
-    placeBuilding(assets.buildings.resA, 50, 20, Math.PI, 7.6, 5.4, 19.5, 1.05);
-    placeBuilding(assets.buildings.resB, 25, 40, Math.PI, 8.2, 6.2, 28.0, 1.0);
-    placeBuilding(assets.buildings.resA, 52, 40, 0, 7.6, 5.4, 19.5, 0.95);
+    // Block SE-South
+    placeBuilding('comA', 24, 20, Math.PI, 9.2, 6.2, 21.0, 0.95);
+    placeBuilding('resA', 50, 20, Math.PI, 7.6, 5.4, 19.5, 1.05);
+    placeBuilding('resB', 25, 40, Math.PI, 8.2, 6.2, 28.0, 1.0);
+    placeBuilding('resA', 52, 40, 0, 7.6, 5.4, 19.5, 0.95);
 
-    // Block Mid-West (X: -68..-8, Z: -68..-8) — Residential & street shops with cut-through alleyway!
-    placeBuilding(assets.buildings.resA, -53, -22, 0, 7.6, 5.4, 19.5, 1.0);
-    placeBuilding(assets.buildings.comA, -24, -22, 0, 9.2, 6.2, 21.0, 0.92);
-    placeBuilding(assets.buildings.resB, -53, -52, Math.PI, 8.2, 6.2, 28.0, 0.92);
-    placeBuilding(assets.buildings.comA, -24, -52, Math.PI, 9.2, 6.2, 21.0, 1.04);
-    // Cozy alley props between north/south buildings
+    // Block Mid-West (right across the street from Home — prime viewing for cars smashing buildings!)
+    placeBuilding('resA', -53, -22, 0, 7.6, 5.4, 19.5, 1.0);
+    placeBuilding('comA', -24, -22, 0, 9.2, 6.2, 21.0, 0.92);
+    placeBuilding('resB', -53, -52, Math.PI, 8.2, 6.2, 28.0, 0.92);
+    placeBuilding('comA', -24, -52, Math.PI, 9.2, 6.2, 21.0, 1.04);
     placeProp(assets.bench, -38, -36, 0, 0.7, 0.9);
     placeProp(assets.tree, -44, -37, 0.4, 0.7, 3.5);
     placeProp(assets.tree, -32, -37, 1.8, 0.7, 3.5);
     placeProp(assets.scooter, -14, -33, -Math.PI / 2, 0.45, 1.0);
 
-    // Block Mid-East: CENTRAL CITY PARK (X: 8..68, Z: -68..-8)
+    // Block Mid-East: Central City Park
     placeProp(assets.parkPavilion, 38, -38, 0, 2.2, 4.5);
     const parkTrees: [number, number][] = [
       [18, -18], [26, -16], [52, -17], [59, -22],
@@ -736,18 +715,17 @@ export class CityWorldBuilder {
       placeProp(assets.bench, bx, bz, brot, 0.65, 0.9);
     }
 
-    // Block North-West (X: -68..-8, Z: -144..-84) — Commercial & Glass Office District
-    placeBuilding(assets.buildings.comB, -52, -100, 0, 8.4, 7.2, 36.0, 0.95);
-    placeBuilding(assets.buildings.comA, -24, -99, 0, 9.2, 6.2, 21.0, 1.05);
-    placeBuilding(assets.buildings.comB, -52, -128, Math.PI, 8.4, 7.2, 36.0, 1.12);
-    placeBuilding(assets.buildings.resB, -24, -128, Math.PI, 8.2, 6.2, 28.0, 1.0);
+    // Block North-West
+    placeBuilding('comB', -52, -100, 0, 8.4, 7.2, 36.0, 0.95);
+    placeBuilding('comA', -24, -99, 0, 9.2, 6.2, 21.0, 1.05);
+    placeBuilding('comB', -52, -128, Math.PI, 8.4, 7.2, 36.0, 1.12);
+    placeBuilding('resB', -24, -128, Math.PI, 8.2, 6.2, 28.0, 1.0);
 
-    // Block North-East (X: 8..68, Z: -144..-84) — Midtown Commercial Promenade leading straight to Mall!
-    placeBuilding(assets.buildings.comB, 20, -100, Math.PI / 2, 8.4, 7.2, 36.0, 0.90);
-    placeBuilding(assets.buildings.comA, 56, -100, -Math.PI / 2, 9.2, 6.2, 21.0, 1.0);
-    placeBuilding(assets.buildings.comA, 20, -129, Math.PI / 2, 9.2, 6.2, 21.0, 0.95);
-    placeBuilding(assets.buildings.comB, 56, -129, -Math.PI / 2, 8.4, 7.2, 36.0, 1.05);
-    // Open central pedestrian promenade along X = 38 with planters, benches & trees
+    // Block North-East
+    placeBuilding('comB', 20, -100, Math.PI / 2, 8.4, 7.2, 36.0, 0.90);
+    placeBuilding('comA', 56, -100, -Math.PI / 2, 9.2, 6.2, 21.0, 1.0);
+    placeBuilding('comA', 20, -129, Math.PI / 2, 9.2, 6.2, 21.0, 0.95);
+    placeBuilding('comB', 56, -129, -Math.PI / 2, 8.4, 7.2, 36.0, 1.05);
     for (const pz of [-96, -110, -124, -136]) {
       placeProp(assets.tree, 33, pz, rng() * 6.28, 0.65, 3.6);
       placeProp(assets.tree, 43, pz, rng() * 6.28, 0.65, 3.6);
@@ -755,34 +733,30 @@ export class CityWorldBuilder {
     placeProp(assets.bench, 34, -103, Math.PI / 2, 0.6, 0.9);
     placeProp(assets.bench, 42, -117, -Math.PI / 2, 0.6, 0.9);
 
-    // Perimeter Skyline Framing Blocks (West of X=-84, East of X=+84, North of Z=-160 outside Mall)
-    const rimTemplates = [assets.buildings.resA, assets.buildings.resB, assets.buildings.comA, assets.buildings.comB];
-    // West skyline
+    // Perimeter Skyline Framing Blocks (also destructible!)
+    const rimKinds: ('resA' | 'resB' | 'comA' | 'comB')[] = ['resA', 'resB', 'comA', 'comB'];
     for (const rz of [22, -22, -52, -100, -128, -176]) {
-      const tpl = rimTemplates[Math.abs(Math.round(rz)) % rimTemplates.length];
-      placeBuilding(tpl, -98, rz, Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
-      placeBuilding(rimTemplates[(Math.abs(Math.round(rz)) + 2) % 4], -124, rz, Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
+      const k1 = rimKinds[Math.abs(Math.round(rz)) % 4];
+      const k2 = rimKinds[(Math.abs(Math.round(rz)) + 2) % 4];
+      placeBuilding(k1, -98, rz, Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
+      placeBuilding(k2, -124, rz, Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
     }
-    // East skyline
     for (const rz of [22, -22, -52, -100, -128, -176]) {
-      const tpl = rimTemplates[(Math.abs(Math.round(rz)) + 1) % rimTemplates.length];
-      placeBuilding(tpl, 98, rz, -Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
-      placeBuilding(rimTemplates[(Math.abs(Math.round(rz)) + 3) % 4], 124, rz, -Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
+      const k1 = rimKinds[(Math.abs(Math.round(rz)) + 1) % 4];
+      const k2 = rimKinds[(Math.abs(Math.round(rz)) + 3) % 4];
+      placeBuilding(k1, 98, rz, -Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
+      placeBuilding(k2, 124, rz, -Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
     }
-    // North-West skyline (west of Mall across Jianshe Rd)
-    placeBuilding(assets.buildings.comB, -52, -176, 0, 8.4, 7.2, 36.0, 1.05);
-    placeBuilding(assets.buildings.comA, -24, -176, 0, 9.2, 6.2, 21.0, 1.1);
-    placeBuilding(assets.buildings.resB, -40, -200, 0, 8.2, 6.2, 28.0, 1.15);
+    placeBuilding('comB', -52, -176, 0, 8.4, 7.2, 36.0, 1.05);
+    placeBuilding('comA', -24, -176, 0, 9.2, 6.2, 21.0, 1.1);
+    placeBuilding('resB', -40, -200, 0, 8.2, 6.2, 28.0, 1.15);
 
-    // Streetlamps, Trees, Bus Stops, Scooters & Trash Bins lining the avenues!
+    // Streetlamps, Trees, Bus Stops, Scooters & Trash Bins
     for (const rz of CITY_GRID.ROAD_ZS) {
       for (const sx of [-58, -38, -22, 22, 38, 58, -104, 104]) {
-        // North sidewalk edge of road
         placeProp(assets.streetlamp, sx, rz - 8.8, Math.PI / 2, 0.25, 6.0);
-        // South sidewalk edge of road
         placeProp(assets.streetlamp, sx, rz + 8.8, -Math.PI / 2, 0.25, 6.0);
       }
-      // Street trees along avenue sidewalks (carefully skipping Home/Shop/Mall entrances!)
       for (const tx of [-56, 20, 56]) {
         if (!(rz === 0 && tx < 0)) {
           placeProp(assets.tree, tx, rz + 10.2, rng() * 6.28, 0.65, 3.8, 0.92);
@@ -800,16 +774,13 @@ export class CityWorldBuilder {
       }
     }
 
-    // Authentic City Bus Stops!
     placeProp(assets.busStop, -32, -10.5, 0, 1.6, 2.7);
     placeProp(assets.busStop, 34, -86.5, 0, 1.6, 2.7);
     placeProp(assets.busStop, -34, -65.5, Math.PI, 1.6, 2.7);
     placeProp(assets.busStop, 10.5, -42, Math.PI / 2, 1.6, 2.7);
     placeProp(assets.busStop, -10.5, -112, -Math.PI / 2, 1.6, 2.7);
 
-    // Street life details: parked electric scooters & dual trash bins
-    placeProp(assets.scooter, -35.2, 11.4, Math.PI * 0.82, 0.45, 1.0); // parked outside home/shop!
-    placeProp(assets.scooter, -14.8, 11.2, Math.PI * 0.95, 0.45, 1.0);
+    placeProp(assets.scooter, -34.5, 11.4, Math.PI * 0.82, 0.45, 1.0);
     placeProp(assets.scooter, 12.2, -13.5, 0.2, 0.45, 1.0);
     placeProp(assets.scooter, 26.5, -163.2, -0.3, 0.45, 1.0);
     placeProp(assets.scooter, 28.0, -163.2, -0.1, 0.45, 1.0);
@@ -819,22 +790,62 @@ export class CityWorldBuilder {
     placeProp(assets.trashBin, 35.5, -163.8, 0, 0.45, 1.1);
     placeProp(assets.trashBin, 49.0, -163.8, 0, 0.45, 1.1);
 
+    // --- 8. Dynamic State Helpers ---
+    const openWall = (wall: OpenableWall): boolean => {
+      if (wall.isOpen) return false;
+      wall.isOpen = true;
+      wall.targetAngle = wall.openSwingAngle;
+      wall.collider.disabled = true;
+      return true;
+    };
+
+    const destroyBuilding = (b: DestructibleBuilding): boolean => {
+      if (!b.intact) return false;
+      b.intact = false;
+      b.mesh.visible = false;
+      b.collider.disabled = true;
+      b.minimapBlock.destroyed = true;
+      return true;
+    };
+
+    const resetForDay = (): void => {
+      for (const w of openableWalls) {
+        w.isOpen = false;
+        w.openAngle = 0;
+        w.targetAngle = 0;
+        w.pivot.rotation.y = 0;
+        w.collider.disabled = false;
+      }
+      for (const b of destructibleBuildings) {
+        b.intact = true;
+        b.mesh.visible = true;
+        b.collider.disabled = false;
+        b.minimapBlock.destroyed = false;
+      }
+    };
+
+    const updateAnimations = (dt: number): void => {
+      for (let i = 0; i < openableWalls.length; i++) {
+        const w = openableWalls[i];
+        const diff = w.targetAngle - w.openAngle;
+        if (Math.abs(diff) > 0.002) {
+          w.openAngle += diff * Math.min(1, dt * 7.5);
+          w.pivot.rotation.y = w.openAngle;
+        }
+      }
+    };
+
     // --- 9. Spatial Query Functions ---
     const H = CITY_GRID.HOME;
-    const S = CITY_GRID.SHOP;
     const M = CITY_GRID.MALL;
 
     const getGroundHeight = (x: number, z: number, refY: number): number => {
-      // Inside protagonist's 2-story home?
       if (x >= H.minX && x <= H.maxX && z >= H.minZ && z <= H.maxZ) {
-        // On staircase ramp zone?
         if (x >= H.stairMinX - 0.1 && x <= H.stairMaxX + 0.1 && z >= H.stairBottomZ && z <= H.stairTopZ) {
           const t = (z - H.stairBottomZ) / (H.stairTopZ - H.stairBottomZ);
           return H.floor1Y + Math.max(0, Math.min(1, t)) * (H.floor2Y - H.floor1Y);
         }
-        // On 2F bedroom or upper landing?
         if (refY >= 2.2) {
-          // Over stairwell void (front side of stairs Z in 17.8..25.0)? handled above; else 2F floor!
           if (!(x >= H.stairMinX && x <= H.stairMaxX && z >= H.stairBottomZ && z <= H.stairTopZ)) {
             return H.floor2Y;
           }
@@ -842,7 +853,6 @@ export class CityWorldBuilder {
         return H.floor1Y;
       }
 
-      // Check if on any road asphalt strip (y = 0)
       for (const rx of CITY_GRID.ROAD_XS) {
         if (Math.abs(x - rx) < CITY_GRID.ROAD_HALF_W) return 0;
       }
@@ -853,10 +863,9 @@ export class CityWorldBuilder {
     };
 
     const isMaggotSpawnBlocked = (x: number, z: number, refY = 0.2): boolean => {
-      // Allow maggots to spawn ANYWHERE the protagonist walks (bedroom, stairs, shop, streets, mall, arcade!)
-      // Only block points buried inside solid walls or tall furniture at the current floor elevation!
       for (let i = 0; i < colliders.length; i++) {
         const c = colliders[i];
+        if (c.disabled) continue;
         if (c.maxY <= refY + 0.28 || c.minY >= refY + 1.35) continue;
         if (x >= c.minX - 0.32 && x <= c.maxX + 0.32 && z >= c.minZ - 0.32 && z <= c.maxZ + 0.32) {
           return true;
@@ -879,10 +888,8 @@ export class CityWorldBuilder {
 
     const isIndoors = (x: number, z: number): boolean =>
       (x >= H.minX && x <= H.maxX && z >= H.minZ && z <= H.maxZ) ||
-      (x >= S.minX && x <= S.maxX && z >= S.minZ && z <= S.maxZ) ||
       (x >= M.minX && x <= M.maxX && z >= M.minZ && z <= M.maxZ);
 
-    // Fast slab raycast against all camera-blocking boxes so indoor camera never clips walls!
     const raycastCamera = (origin: THREE.Vector3, dir: THREE.Vector3, maxDist: number): number => {
       let best = maxDist;
       const invX = Math.abs(dir.x) > 1e-6 ? 1 / dir.x : 1e9;
@@ -891,7 +898,7 @@ export class CityWorldBuilder {
 
       for (let i = 0; i < colliders.length; i++) {
         const b = colliders[i];
-        if (b.cameraBlock === false) continue;
+        if (b.disabled || b.cameraBlock === false) continue;
 
         const tx1 = (b.minX - origin.x) * invX;
         const tx2 = (b.maxX - origin.x) * invX;
@@ -916,20 +923,21 @@ export class CityWorldBuilder {
     };
 
     const maimaiTargets = M.maimaiPositions.map((p) => new THREE.Vector3(p.x, M.floorY, p.z + 1.15));
-    const shopCounterPos = new THREE.Vector3(
-      S.counterInteractPos.x,
-      S.counterInteractPos.y,
-      S.counterInteractPos.z
-    );
+    const homeSealedDoorPos = new THREE.Vector3(-44.0, H.floor1Y, H.minZ + 0.35);
 
     return {
       group,
       colliders,
       sidewalkSlabs,
-      intersections,
       minimapBlocks,
       maimaiTargets,
-      shopCounterPos,
+      homeSealedDoorPos,
+      openableWalls,
+      destructibleBuildings,
+      openWall,
+      destroyBuilding,
+      resetForDay,
+      updateAnimations,
       getGroundHeight,
       isMaggotSpawnBlocked,
       isInsideHome2F,
@@ -942,6 +950,24 @@ export class CityWorldBuilder {
         for (const d of disposables) d.dispose();
       },
     };
+  }
+
+  private buildOpenPlaza(
+    group: THREE.Group,
+    track: <T extends { dispose: () => void }>(d: T) => T,
+    minimapBlocks: MinimapBlock[]
+  ): void {
+    // Open paved lot (X: -30..-11, Z: 11..27)
+    const plazaTex = track(createTileTexture('#d7d0c2', '#b9b09f'));
+    plazaTex.repeat.set(6, 5);
+    const plazaMat = track(new THREE.MeshStandardMaterial({ map: plazaTex, roughness: 0.85 }));
+    const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(19, 16)), plazaMat);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(-20.5, CITY_GRID.SIDEWALK_Y + 0.015, 19.0);
+    floor.receiveShadow = true;
+    group.add(floor);
+
+    minimapBlocks.push({ minX: -30, maxX: -11, minZ: 11, maxZ: 27, kind: 'plaza' });
   }
 
   private buildWalkableHome(
@@ -961,6 +987,8 @@ export class CityWorldBuilder {
     ) => THREE.Mesh,
     track: <T extends { dispose: () => void }>(d: T) => T,
     woodTex: THREE.CanvasTexture,
+    colliders: ColliderBox[],
+    openableWalls: OpenableWall[],
     minimapBlocks: MinimapBlock[]
   ): void {
     const H = CITY_GRID.HOME;
@@ -990,18 +1018,14 @@ export class CityWorldBuilder {
     floorTex.repeat.set(6, 5);
     const mWoodFloor = track(new THREE.MeshStandardMaterial({ map: floorTex, roughness: 0.68 }));
 
-    // 1F floor & 2F floor slabs (with stairwell opening at X:-39.6..-36.2, Z:17.8..25.0!)
+    // Floors
     addBox(cx, H.floor1Y - 0.04, cz, w, 0.12, d, mWoodFloor, false, false, false);
-    // 2F Main Bedroom Slab (X: -52..-39.6)
     addBox(-45.8, H.floor2Y - 0.08, cz, 12.4, 0.16, d, mWoodFloor, true, true, true);
-    // 2F Upper Stair Landing behind stairs (X: -39.6..-36, Z: 25.0..28.0)
     addBox(-37.8, H.floor2Y - 0.08, 26.5, 3.6, 0.16, 3.0, mWoodFloor, true, true, true);
-    // 2F Front Balcony Strip in front of stairs (X: -39.6..-36, Z: 14.0..17.6)
     addBox(-37.8, H.floor2Y - 0.08, 15.8, 3.6, 0.16, 3.6, mWoodFloor, true, true, true);
-    // Safety handrail on 2F front balcony edge so player won't fall off!
     addBox(-37.8, H.floor2Y + 0.55, 17.65, 3.4, 1.05, 0.14, mTrim, true, false, true);
 
-    // Roof slab + parapet trim
+    // Roof
     addBox(cx, H.roofY + 0.18, cz, w + 0.8, 0.36, d + 0.8, mRoof, true, true, false);
     addBox(cx, H.roofY + 0.50, H.minZ - 0.2, w + 0.6, 0.40, 0.3, mExt, false, false, false);
 
@@ -1012,33 +1036,164 @@ export class CityWorldBuilder {
     addBox(cx, midY, H.maxZ, w, fullH, wallT, mExt, true, true, true);
     // West wall (X = -52)
     addBox(H.minX, midY, cz, wallT, fullH, d, mExt, true, true, true);
-    // East wall (X = -36)
-    addBox(H.maxX, midY, cz, wallT, fullH, d, mExt, true, true, true);
 
-    // Front North wall (Z = 14) with OPEN front doorway (X: -45.6..-42.4, Y: 0.16..2.85) & wide 2F bedroom window!
-    // Left section X: -52 .. -45.6 (width 6.4)
-    addBox(-48.8, midY, H.minZ, 6.4, fullH, wallT, mExt, true, true, true);
-    // Right section X: -42.4 .. -36.0 (width 6.4)
-    addBox(-39.2, midY, H.minZ, 6.4, fullH, wallT, mExt, true, true, true);
-    // Lintel over front door (X: -45.6..-42.4, Y: 2.85..4.95) + big bright 2F window above (Y: 4.95..6.85) + top header
-    addBox(-44.0, 3.90, H.minZ, 3.2, 2.1, wallT, mExt, true, true, true);
+    // East wall (X = -36): carve an OPENABLE 1F wall segment at Z = 14.8..18.0!
+    // South portion of East wall: Z = 18.0..28.0 (len 10)
+    addBox(H.maxX, midY, 23.0, wallT, fullH, 10.0, mExt, true, true, true);
+    // Tiny north corner pillar Z = 14.0..14.8
+    addBox(H.maxX, midY, 14.4, wallT, fullH, 0.8, mExt, true, true, true);
+    // Upper portion above East 1F openable wall: Y = 3.16..7.46, Z = 14.8..18.0
+    addBox(H.maxX, 5.31, 16.4, wallT, 4.3, 3.2, mExt, true, true, true);
+
+    // Front North wall (Z = 14):
+    // 1) Left section X: -52..-45.6 (width 6.4)
+    //    - 1F solid: Y = 0.16..3.96
+    addBox(-48.8, 2.06, H.minZ, 6.4, 3.8, wallT, mExt, true, true, true);
+    //    - 2F left pillar X: -52..-48.8 (width 3.2), Y = 3.96..7.46
+    addBox(-50.4, 5.71, H.minZ, 3.2, 3.5, wallT, mExt, true, true, true);
+    //    - 2F header above 2F openable wall (X: -48.8..-45.6, Y: 6.96..7.46)
+    addBox(-47.2, 7.21, H.minZ, 3.2, 0.5, wallT, mExt, true, true, true);
+    //    -> 2F OPENABLE BEDROOM WALL sits at X: -48.8..-45.6, Y: 3.96..6.96, Z = 14!
+
+    // 2) Center Front Doorway X: -45.6..-42.4 -> Plain wooden front door (won't open)
+    const doorTex = track(createFrontDoorTexture());
+    const mSealedDoor = track(new THREE.MeshStandardMaterial({ map: doorTex, roughness: 0.72 }));
+    addBox(-44.0, H.floor1Y + 1.38, H.minZ, 3.2, 2.76, 0.24, mSealedDoor, true, true, true);
+    // Lintel over front door & 2F glass window
+    addBox(-44.0, 3.92, H.minZ, 3.2, 2.04, wallT, mExt, true, true, true);
     addBox(-44.0, 7.15, H.minZ, 3.2, 0.62, wallT, mExt, true, true, true);
-    // Translucent glass pane in 2F window (blocks walking out window, lets daylight pour in!)
     addBox(-44.0, 5.90, H.minZ, 3.2, 1.9, 0.08, mGlass, true, false, false);
-    // Doorframe & cute striped porch awning
     addBox(-44.0, 2.95, H.minZ - 0.65, 4.0, 0.18, 1.3, mAwn, false, false, false);
     addBox(-45.65, 1.50, H.minZ - 0.1, 0.16, 2.7, 0.42, mTrim, false, false, false);
     addBox(-42.35, 1.50, H.minZ - 0.1, 0.16, 2.7, 0.42, mTrim, false, false, false);
 
-    // 2F Interior dividing wall separating Bedroom (X < -39.6) from Stairwell (X > -39.6)
-    // Solid from Z=14 to Z=24.8, leaving wide OPEN bedroom doorway from Z=24.8 to Z=27.7!
+    // 3) Right section X: -42.4..-36.0:
+    //    -> 1F OPENABLE FRONT WALL sits at X: -42.4..-39.2, Y: 0.16..3.16, Z = 14!
+    //    - Upper section above 1F openable wall: X: -42.4..-39.2, Y: 3.16..7.46
+    addBox(-40.8, 5.31, H.minZ, 3.2, 4.3, wallT, mExt, true, true, true);
+    //    - Far-right solid corner X: -39.2..-36.0 (full height)
+    addBox(-37.6, midY, H.minZ, 3.2, fullH, wallT, mExt, true, true, true);
+
+    // --- Helper to build a seamless hinged openable wall section ---
+    const addOpenableWallPanel = (opts: {
+      id: string;
+      label: string;
+      hingeX: number;
+      hingeY: number;
+      hingeZ: number;
+      width: number;
+      height: number;
+      axis: 'x' | 'z'; // 'x' means spans along +X from hinge, 'z' means spans along +Z from hinge
+      swingAngle: number;
+    }) => {
+      const pivot = new THREE.Group();
+      pivot.position.set(opts.hingeX, opts.hingeY, opts.hingeZ);
+      group.add(pivot);
+
+      const thick = wallT;
+      const geo =
+        opts.axis === 'x'
+          ? track(new THREE.BoxGeometry(opts.width, opts.height, thick))
+          : track(new THREE.BoxGeometry(thick, opts.height, opts.width));
+      const panel = new THREE.Mesh(geo, mExt);
+      panel.castShadow = true;
+      panel.receiveShadow = true;
+
+      if (opts.axis === 'x') {
+        panel.position.set(opts.width * 0.5, opts.height * 0.5, 0);
+      } else {
+        panel.position.set(0, opts.height * 0.5, opts.width * 0.5);
+      }
+      pivot.add(panel);
+
+      const collider: ColliderBox =
+        opts.axis === 'x'
+          ? {
+              minX: opts.hingeX,
+              maxX: opts.hingeX + opts.width,
+              minY: opts.hingeY,
+              maxY: opts.hingeY + opts.height,
+              minZ: opts.hingeZ - thick * 0.5,
+              maxZ: opts.hingeZ + thick * 0.5,
+              cameraBlock: true,
+              physicsStatic: true,
+              disabled: false,
+            }
+          : {
+              minX: opts.hingeX - thick * 0.5,
+              maxX: opts.hingeX + thick * 0.5,
+              minY: opts.hingeY,
+              maxY: opts.hingeY + opts.height,
+              minZ: opts.hingeZ,
+              maxZ: opts.hingeZ + opts.width,
+              cameraBlock: true,
+              physicsStatic: true,
+              disabled: false,
+            };
+      colliders.push(collider);
+
+      const interactPos =
+        opts.axis === 'x'
+          ? new THREE.Vector3(opts.hingeX + opts.width * 0.5, opts.hingeY + 1.0, opts.hingeZ)
+          : new THREE.Vector3(opts.hingeX, opts.hingeY + 1.0, opts.hingeZ + opts.width * 0.5);
+
+      openableWalls.push({
+        id: opts.id,
+        label: opts.label,
+        pivot,
+        interactPos,
+        collider,
+        isOpen: false,
+        openAngle: 0,
+        targetAngle: 0,
+        openSwingAngle: opts.swingAngle,
+      });
+    };
+
+    // Wall 1: 1F Front Wall
+    addOpenableWallPanel({
+      id: 'home_1f_front',
+      label: '外墙',
+      hingeX: -42.4,
+      hingeY: H.floor1Y,
+      hingeZ: H.minZ,
+      width: 3.2,
+      height: 3.0,
+      axis: 'x',
+      swingAngle: Math.PI * 0.58,
+    });
+
+    // Wall 2: 2F Bedroom Wall
+    addOpenableWallPanel({
+      id: 'home_2f_front',
+      label: '卧室墙',
+      hingeX: -48.8,
+      hingeY: H.floor2Y,
+      hingeZ: H.minZ,
+      width: 3.2,
+      height: 3.0,
+      axis: 'x',
+      swingAngle: Math.PI * 0.58,
+    });
+
+    // Wall 3: 1F East Side Wall
+    addOpenableWallPanel({
+      id: 'home_1f_east',
+      label: '东墙',
+      hingeX: H.maxX,
+      hingeY: H.floor1Y,
+      hingeZ: 14.8,
+      width: 3.2,
+      height: 3.0,
+      axis: 'z',
+      swingAngle: Math.PI * 0.58,
+    });
+
+    // 2F Interior dividing wall & Staircase
     addBox(-39.65, H.floor2Y + 1.75, 19.4, 0.24, 3.5, 10.8, mInWall, true, true, true);
-    // Doorframe trim at bedroom exit
     addBox(-39.65, H.floor2Y + 2.95, 26.3, 0.28, 1.1, 3.0, mInWall, false, true, false);
-    // 1F Under-stair enclosure wall (prevents walking sideways into the stairs from 1F living area; enter stairs cleanly from bottom at Z <= 18.0!)
     addBox(-39.65, H.floor1Y + 1.90, 23.1, 0.24, 3.8, 9.8, mInWall, true, true, true);
 
-    // 16 Real Wooden Stair Steps descending from Z=25.0 (Y=3.96) to Z=18.0 (Y=0.16)
     const steps = 16;
     const stepD = (H.stairTopZ - H.stairBottomZ) / steps;
     const stepH = (H.floor2Y - H.floor1Y) / steps;
@@ -1047,19 +1202,16 @@ export class CityWorldBuilder {
       const sz = H.stairBottomZ + (i + 0.5) * stepD;
       addBox(-37.9, sy, sz, 3.2, stepH, stepD + 0.06, mTrim, false, false, false);
     }
-    // Handrail running cleanly along the left edge of the staircase
     const railLen = Math.hypot(H.stairTopZ - H.stairBottomZ, H.floor2Y - H.floor1Y);
-    const railGeo = track(new THREE.BoxGeometry(0.10, 0.10, railLen));
-    const rail = new THREE.Mesh(railGeo, mTrim);
+    const rail = new THREE.Mesh(track(new THREE.BoxGeometry(0.10, 0.10, railLen)), mTrim);
     rail.position.set(-39.42, (H.floor1Y + H.floor2Y) * 0.5 + 0.92, (H.stairBottomZ + H.stairTopZ) * 0.5);
     rail.rotation.x = Math.atan2(H.floor2Y - H.floor1Y, H.stairTopZ - H.stairBottomZ);
     group.add(rail);
 
-    // --- Bedroom 2F Furniture (Detailed Blender GLBs!) ---
-    // Bed placed flush against South wall (Z=28), headboard at Z~27.6, footboard toward center of room!
+    // Bedroom 2F Furniture
     const bed = assets.bed.clone(true);
     bed.position.set(H.bedPos.x, H.floor2Y, 26.45);
-    bed.rotation.y = Math.PI; // headboard toward south wall Z=28
+    bed.rotation.y = Math.PI;
     group.add(bed);
     addBox(H.bedPos.x, H.floor2Y + 0.45, 26.45, 1.9, 0.9, 2.3, mTrim, true, false, true).visible = false;
 
@@ -1069,170 +1221,41 @@ export class CityWorldBuilder {
     group.add(ns);
 
     const desk = assets.desk.clone(true);
-    desk.position.set(-49.2, H.floor2Y, 15.0);
-    desk.rotation.y = 0; // monitor back toward north wall Z=14, chair facing +Z into bedroom!
+    desk.position.set(-50.2, H.floor2Y, 15.0);
+    desk.rotation.y = 0;
     group.add(desk);
-    addBox(-49.2, H.floor2Y + 0.5, 15.0, 1.6, 1.0, 1.2, mTrim, true, false, false).visible = false;
+    addBox(-50.2, H.floor2Y + 0.5, 15.0, 1.5, 1.0, 1.2, mTrim, true, false, false).visible = false;
 
     const ward = assets.wardrobe.clone(true);
     ward.position.set(-41.2, H.floor2Y, 15.1);
-    ward.rotation.y = 0; // faces +Z into bedroom
+    ward.rotation.y = 0;
     group.add(ward);
     addBox(-41.2, H.floor2Y + 1.1, 15.1, 1.7, 2.2, 0.75, mTrim, true, false, false).visible = false;
 
-    // Cozy bedroom rug
     const rug = new THREE.Mesh(track(new THREE.PlaneGeometry(4.2, 3.2)), mRug);
     rug.rotation.x = -Math.PI / 2;
     rug.position.set(-45.5, H.floor2Y + 0.015, 21.8);
     rug.receiveShadow = true;
     group.add(rug);
 
-    // Warm indoor lights (2F bedroom + 1F entryway)
     const bedroomLight = new THREE.PointLight(0xffe6bd, 16, 16, 1.6);
     bedroomLight.position.set(-45.5, H.floor2Y + 2.9, 21.5);
     group.add(bedroomLight);
 
-    const foyerLight = new THREE.PointLight(0xfff1d6, 14, 15, 1.6);
+    const foyerLight = new THREE.PointLight(0xfff1d6, 16, 16, 1.6);
     foyerLight.position.set(-42.5, H.floor1Y + 3.1, 18.0);
     group.add(foyerLight);
 
-    // Subtle home plaque sign outside front door
-    const homeSignTex = track(createSignTexture('安宁路 18 号', '自家小楼', '#2d3a4b', '#f8fafc', undefined, 256, 96));
+    const homeSignTex = track(createSignTexture('安宁路 18 号', '', '#2d3a4b', '#f8fafc', undefined, 256, 96));
     const homeSign = new THREE.Mesh(
       track(new THREE.PlaneGeometry(1.5, 0.55)),
       track(new THREE.MeshBasicMaterial({ map: homeSignTex }))
     );
     homeSign.position.set(-47.0, 2.35, H.minZ - 0.18);
-    homeSign.rotation.y = Math.PI; // faces -Z toward Anning Rd!
+    homeSign.rotation.y = Math.PI;
     group.add(homeSign);
 
     minimapBlocks.push({ minX: H.minX, maxX: H.maxX, minZ: H.minZ, maxZ: H.maxZ, kind: 'home' });
-  }
-
-  private buildConvenienceStore(
-    group: THREE.Group,
-    assets: LoadedAssets,
-    addBox: (
-      x: number,
-      y: number,
-      z: number,
-      w: number,
-      h: number,
-      d: number,
-      mat: THREE.Material,
-      addCollider?: boolean,
-      cameraBlock?: boolean,
-      physicsStatic?: boolean
-    ) => THREE.Mesh,
-    track: <T extends { dispose: () => void }>(d: T) => T,
-    shopTileTex: THREE.CanvasTexture,
-    minimapBlocks: MinimapBlock[]
-  ): void {
-    const S = CITY_GRID.SHOP;
-    const cx = (S.minX + S.maxX) * 0.5; // -20.5
-    const cz = (S.minZ + S.maxZ) * 0.5; // 19.0
-    const w = S.maxX - S.minX; // 13
-    const d = S.maxZ - S.minZ; // 12
-    const h = S.roofY - S.floorY; // 4.0
-    const midY = S.floorY + h * 0.5;
-    const wallT = 0.28;
-
-    const mWall = track(new THREE.MeshStandardMaterial({ color: 0xf4f5f7, roughness: 0.78 }));
-    const mRoof = track(new THREE.MeshStandardMaterial({ color: 0x3b424c, roughness: 0.80 }));
-    const mGlass = track(
-      new THREE.MeshStandardMaterial({
-        color: 0xd8f1ff,
-        roughness: 0.08,
-        transparent: true,
-        opacity: 0.24,
-      })
-    );
-    const mFrame = track(new THREE.MeshStandardMaterial({ color: 0x26825b, roughness: 0.42 }));
-
-    const tile = track(shopTileTex.clone());
-    tile.needsUpdate = true;
-    tile.repeat.set(5, 5);
-    const mTile = track(new THREE.MeshStandardMaterial({ map: tile, roughness: 0.48 }));
-
-    // Floor & ceiling/roof
-    addBox(cx, S.floorY - 0.04, cz, w, 0.10, d, mTile, false, false, false);
-    addBox(cx, S.roofY + 0.2, cz, w + 0.5, 0.40, d + 0.5, mRoof, true, true, false);
-
-    // Back, West, East solid walls
-    addBox(cx, midY, S.maxZ, w, h, wallT, mWall, true, true, true);
-    addBox(S.minX, midY, cz, wallT, h, d, mWall, true, true, true);
-    addBox(S.maxX, midY, cz, wallT, h, d, mWall, true, true, true);
-
-    // Front Glass Storefront (Z = 13) with wide OPEN doorway X: -22.6 .. -18.4 (4.2m wide!)
-    // Left window pane X: -27 .. -22.6 (width 4.4)
-    addBox(-24.8, S.floorY + 0.45, S.minZ, 4.4, 0.9, wallT, mWall, true, true, true);
-    addBox(-24.8, S.floorY + 2.0, S.minZ, 4.4, 2.2, 0.08, mGlass, true, false, true);
-    // Right window pane X: -18.4 .. -14 (width 4.4)
-    addBox(-16.2, S.floorY + 0.45, S.minZ, 4.4, 0.9, wallT, mWall, true, true, true);
-    addBox(-16.2, S.floorY + 2.0, S.minZ, 4.4, 2.2, 0.08, mGlass, true, false, true);
-    // Upper fascia signboard spanning whole storefront!
-    addBox(cx, S.roofY - 0.35, S.minZ - 0.18, w + 0.4, 1.05, 0.32, mFrame, false, true, false);
-
-    const signTex = track(createSignTexture('好邻便利店 24H', '零食 · 饮料 · 日用劳保', '#ffffff', '#166534', '#f97316', 512, 140));
-    const signMesh = new THREE.Mesh(
-      track(new THREE.PlaneGeometry(w + 0.1, 0.96)),
-      track(new THREE.MeshBasicMaterial({ map: signTex }))
-    );
-    signMesh.position.set(cx, S.roofY - 0.35, S.minZ - 0.36);
-    signMesh.rotation.y = Math.PI; // faces North (-Z) toward Anning Rd!
-    group.add(signMesh);
-
-    // Interior Stocked Snack Shelves (Left & Right aisles)
-    const shelfCoords: [number, number, number][] = [
-      [-25.4, 17.0, Math.PI / 2],
-      [-25.4, 20.5, Math.PI / 2],
-      [-15.6, 17.0, -Math.PI / 2],
-      [-15.6, 20.5, -Math.PI / 2],
-    ];
-    for (const [sx, sz, srot] of shelfCoords) {
-      const sh = assets.shelf.clone(true);
-      sh.position.set(sx, S.floorY, sz);
-      sh.rotation.y = srot;
-      group.add(sh);
-      addBox(sx, S.floorY + 0.95, sz, 0.8, 1.9, 2.4, mWall, true, false, true).visible = false;
-    }
-
-    // Glowing Cold Drink Fridges along Back Wall
-    for (const fx of [-23.6, -17.4]) {
-      const fr = assets.fridge.clone(true);
-      fr.position.set(fx, S.floorY, 24.1);
-      fr.rotation.y = Math.PI; // faces -Z toward customers
-      group.add(fr);
-    }
-
-    // Checkout Counter + Sausage Roller + Gas Mask Display + Shopkeeper Clerk!
-    const counter = assets.counter.clone(true);
-    counter.position.set(-20.5, S.floorY, 20.4);
-    counter.rotation.y = Math.PI; // faces -Z toward entrance
-    group.add(counter);
-    addBox(-20.5, S.floorY + 0.55, 20.4, 3.5, 1.1, 0.95, mWall, true, false, true).visible = false;
-
-    const clerk = assets.clerk.clone(true);
-    clerk.position.set(-20.5, S.floorY, 21.5);
-    clerk.rotation.y = Math.PI;
-    group.add(clerk);
-
-    // Subtle floor stand mat in front of checkout counter
-    const matGeo = track(new THREE.RingGeometry(0.65, 0.85, 24));
-    const matMat = track(
-      new THREE.MeshBasicMaterial({ color: 0x22c55e, side: THREE.DoubleSide, transparent: true, opacity: 0.6 })
-    );
-    const standRing = new THREE.Mesh(matGeo, matMat);
-    standRing.rotation.x = -Math.PI / 2;
-    standRing.position.set(S.counterInteractPos.x, S.floorY + 0.02, S.counterInteractPos.z);
-    group.add(standRing);
-
-    // Bright clean convenience store lighting
-    const shopLight = new THREE.PointLight(0xf6fbff, 22, 18, 1.4);
-    shopLight.position.set(cx, S.roofY - 0.5, cz - 1.0);
-    group.add(shopLight);
-
-    minimapBlocks.push({ minX: S.minX, maxX: S.maxX, minZ: S.minZ, maxZ: S.maxZ, kind: 'shop' });
   }
 
   private buildShoppingMallAndArcade(
@@ -1256,11 +1279,11 @@ export class CityWorldBuilder {
     minimapBlocks: MinimapBlock[]
   ): void {
     const M = CITY_GRID.MALL;
-    const cx = (M.minX + M.maxX) * 0.5; // 42
-    const cz = (M.minZ + M.maxZ) * 0.5; // -184
-    const w = M.maxX - M.minX; // 48
-    const d = M.maxZ - M.minZ; // 36
-    const h = M.roofY - M.floorY; // 10.84
+    const cx = (M.minX + M.maxX) * 0.5;
+    const cz = (M.minZ + M.maxZ) * 0.5;
+    const w = M.maxX - M.minX;
+    const d = M.maxZ - M.minZ;
+    const h = M.roofY - M.floorY;
     const midY = M.floorY + h * 0.5;
     const wallT = 0.45;
 
@@ -1303,32 +1326,23 @@ export class CityWorldBuilder {
     aTile.repeat.set(11, 7);
     const matArcadeFloor = track(new THREE.MeshStandardMaterial({ map: aTile, roughness: 0.78 }));
 
-    // Floors: Bright Marble Atrium (Z: -180..-166) + Dark Vibrant Arcade Hall (Z: -202..-180)
     addBox(cx, M.floorY - 0.04, -173, w, 0.12, 14, matMallFloor, false, false, false);
     addBox(cx, M.floorY - 0.04, -191, w, 0.12, 22, matArcadeFloor, false, false, false);
 
-    // High Mall Roof & Skylight Crown
     addBox(cx, M.roofY + 0.3, cz, w + 1.0, 0.6, d + 1.0, mAccent, true, true, false);
     addBox(cx, M.roofY + 1.6, M.maxZ + 0.1, w - 4, 2.2, 0.6, mStone, false, false, false);
 
-    // Perimeter Walls: North back wall (Z=-202), West wall (X=18), East wall (X=66)
     addBox(cx, midY, M.minZ, w, h, wallT, mArcadeWall, true, true, true);
     addBox(M.minX, midY, cz, wallT, h, d, mStone, true, true, true);
     addBox(M.maxX, midY, cz, wallT, h, d, mStone, true, true, true);
 
-    // Front South Mall Facade (Z = -166) facing +Z toward Chaoyang North Rd!
-    // Wide open entrance X: 37..47 (10m wide!)
-    // Left facade wing X: 18..37 (width 19)
     addBox(27.5, midY, M.maxZ, 19, h, wallT, mStone, true, true, true);
     addBox(27.5, M.floorY + 3.6, M.maxZ + 0.25, 14, 5.4, 0.12, mGlass, false, false, false);
-    // Right facade wing X: 47..66 (width 19)
     addBox(56.5, midY, M.maxZ, 19, h, wallT, mStone, true, true, true);
     addBox(56.5, M.floorY + 3.6, M.maxZ + 0.25, 14, 5.4, 0.12, mGlass, false, false, false);
-    // Grand Entrance Canopy & Upper Glass Atrium Overhang (Y: 4.8..11.0 above entrance)
     addBox(cx, 7.9, M.maxZ, 10, 6.2, wallT, mGlass, true, true, false);
     addBox(cx, 4.75, M.maxZ + 1.4, 14, 0.45, 3.2, mAccent, false, true, false);
 
-    // Illuminated Rooftop Mall Signboard ("新天地广场")
     const mallSignTex = track(createSignTexture('新天地广场', 'XINTIANDI MALL · 电玩城在 1F 北区', '#1e293b', '#ffffff', '#38bdf8', 768, 180));
     const mallSign = new THREE.Mesh(
       track(new THREE.PlaneGeometry(18, 3.6)),
@@ -1337,7 +1351,6 @@ export class CityWorldBuilder {
     mallSign.position.set(cx, M.roofY + 1.6, M.maxZ + 0.55);
     group.add(mallSign);
 
-    // Mall Atrium Columns & Interior Planters
     for (const colX of [28, 36, 48, 56]) {
       addBox(colX, midY, -173, 1.0, h, 1.0, mStone, true, true, true);
     }
@@ -1345,13 +1358,11 @@ export class CityWorldBuilder {
     atriumLight.position.set(cx, M.roofY - 1.2, -172);
     group.add(atriumLight);
 
-    // Partition Wall & Glowing Portal Archway separating Mall Atrium from Arcade Hall (Z = -180)
-    // Wide open arcade entrance X: 35..49 (14m wide!)
     addBox(26.5, midY, -180, 17, h, 0.4, mArcadeWall, true, true, true);
     addBox(57.5, midY, -180, 17, h, 0.4, mArcadeWall, true, true, true);
     addBox(cx, 7.8, -180, 14, 6.4, 0.45, mArcadeWall, false, true, false);
-    // Glowing Neon Trim & Arcade Signboard over the Archway!
     addBox(cx, 4.75, -179.7, 14.2, 0.16, 0.25, mNeonCyan, false, false, false);
+
     const arcSignTex = track(createSignTexture('星河电玩城', 'ARCADE · 舞萌 DX 专区', '#0f172a', '#38bdf8', '#f472b6', 512, 140));
     const arcSign = new THREE.Mesh(
       track(new THREE.PlaneGeometry(8.5, 2.2)),
@@ -1360,8 +1371,6 @@ export class CityWorldBuilder {
     arcSign.position.set(cx, 6.1, -179.7);
     group.add(arcSign);
 
-    // --- ARCADE HALL CABINETS ---
-    // Ceiling neon strips inside arcade
     addBox(32, M.roofY - 0.3, -191, 0.25, 0.15, 18, mNeonPink, false, false, false);
     addBox(52, M.roofY - 0.3, -191, 0.25, 0.15, 18, mNeonCyan, false, false, false);
 
@@ -1372,7 +1381,6 @@ export class CityWorldBuilder {
     arcLight2.position.set(30, 5.5, -188);
     group.add(arcLight2);
 
-    // Left Wing: 3 Claw Machines + 3 Seated Racers
     for (let i = 0; i < 3; i++) {
       const claw = assets.arcadeClaw.clone(true);
       claw.position.set(22.2, M.floorY, -183.5 - i * 2.2);
@@ -1387,7 +1395,6 @@ export class CityWorldBuilder {
       addBox(22.8, M.floorY + 0.9, -191.5 - i * 2.8, 2.2, 1.8, 1.2, mArcadeWall, true, false, true).visible = false;
     }
 
-    // Right Wing: 3 Claw Machines + 3 Rhythm / Taiko Cabinets
     for (let i = 0; i < 3; i++) {
       const claw = assets.arcadeClaw.clone(true);
       claw.position.set(61.8, M.floorY, -183.5 - i * 2.2);
@@ -1402,7 +1409,6 @@ export class CityWorldBuilder {
       addBox(61.4, M.floorY + 1.0, -191.5 - i * 2.6, 1.3, 2.0, 1.4, mArcadeWall, true, false, true).visible = false;
     }
 
-    // STAR ATTRACTION: 4 Gleaming maimai DX Cabinets along the Back Center Stage!
     const maiSignTex = track(createSignTexture('maimai DX', '投币出勤 · 2 币 / 局', '#0c4a6e', '#ffffff', '#38bdf8', 512, 128));
     const maiBanner = new THREE.Mesh(
       track(new THREE.PlaneGeometry(14.5, 2.1)),
@@ -1419,7 +1425,7 @@ export class CityWorldBuilder {
     for (const mp of M.maimaiPositions) {
       const mai = assets.arcadeMaimai.clone(true);
       mai.position.set(mp.x, M.floorY, mp.z);
-      mai.rotation.y = 0; // faces +Z toward approaching player!
+      mai.rotation.y = 0;
       group.add(mai);
       addBox(mp.x, M.floorY + 1.1, mp.z, 1.45, 2.2, 1.15, mArcadeWall, true, false, true).visible = false;
 

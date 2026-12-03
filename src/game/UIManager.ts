@@ -1,5 +1,5 @@
-import { SHOP_ITEMS, type ConsumableId, type ShopItemId } from './config';
-import type { DayClearSummary, GameOverSummary, GameState, HudSnapshot } from './GameEngine';
+import { SHOP_ITEMS, type ConsumableId, type ShopCategory, type ShopItemId } from './config';
+import type { DayClearSummary, GameState, HudSnapshot } from './GameEngine';
 
 export interface UIActions {
   onStartGame: () => void;
@@ -8,7 +8,8 @@ export interface UIActions {
   onReturnTitle: () => void;
   onTogglePause: () => void;
   onToggleMute: () => boolean;
-  onBuyItem: (id: ShopItemId) => { ok: boolean; msg: string };
+  onOpenShop: () => void;
+  onBuyItem: (id: ShopItemId) => { ok: boolean; msg: string; autoClose?: boolean };
   onCloseShop: () => void;
   onUseConsumable: (id: ConsumableId) => void;
   onAbortMaimai: () => void;
@@ -23,7 +24,7 @@ const SLOT_ITEMS: { id: ConsumableId; key: string; name: string }[] = [
 
 export class UIManager {
   private actions: UIActions;
-  private screens: Record<'loading' | 'title' | 'shop' | 'maimai' | 'pause' | 'day_clear' | 'game_over', HTMLElement>;
+  private screens: Record<'loading' | 'title' | 'shop' | 'maimai' | 'pause' | 'day_clear', HTMLElement>;
   private hudEl: HTMLElement;
   private crosshairEl: HTMLElement;
   private lockHintEl: HTMLElement;
@@ -32,6 +33,7 @@ export class UIManager {
   private floatWrap: HTMLElement;
   private fxSplat: HTMLElement;
   private fxStink: HTMLElement;
+  private fxGiantAura: HTMLElement;
 
   // Loading
   private loadFill: HTMLElement;
@@ -41,22 +43,32 @@ export class UIManager {
   private hudDay: HTMLElement;
   private hudClock: HTMLElement;
   private hudTask: HTMLElement;
-  private hudSanVal: HTMLElement;
-  private hudSanBar: HTMLElement;
+  private hudChaosRow: HTMLElement;
+  private chaosBots: HTMLElement;
+  private chaosMeats: HTMLElement;
+  private chaosGiants: HTMLElement;
+
+  private statBox: HTMLElement;
+  private hudHungerLabel: HTMLElement;
+  private hudHungerVal: HTMLElement;
+  private hudHungerBar: HTMLElement;
   private hudStamBar: HTMLElement;
   private hudCoins: HTMLElement;
-  private hudMaskRow: HTMLElement;
-  private hudMaskVal: HTMLElement;
+  private hudSuctionBadge: HTMLElement;
+  private hudFlameBadge: HTMLElement;
+  private hudCuminBadge: HTMLElement;
   private hudGloveBadge: HTMLElement;
   private hudBoostBadge: HTMLElement;
   private slotEls: HTMLElement[] = [];
   private btnMuteHud: HTMLButtonElement;
   private btnMuteTitle: HTMLButtonElement;
 
-  // Shop
+  // Sacred Mall
   private shopCoinsEl: HTMLElement;
   private shopListEl: HTMLElement;
   private shopMsgEl: HTMLElement;
+  private shopTabBtns: HTMLButtonElement[] = [];
+  private activeCategory: 'all' | ShopCategory = 'all';
 
   // Maimai
   private maiPctEl: HTMLElement;
@@ -64,7 +76,10 @@ export class UIManager {
 
   private toastTimer: number | null = null;
   private splatTimer: number | null = null;
-  private lastHudCoins = 0;
+
+  private lastHudCoins = 16;
+  private lastHasFlamethrower = false;
+  private lastHasVacuumAmp = false;
   private lastHasGloves = false;
 
   constructor(actions: UIActions) {
@@ -78,7 +93,6 @@ export class UIManager {
       maimai: q('screen-maimai'),
       pause: q('screen-pause'),
       day_clear: q('screen-day-clear'),
-      game_over: q('screen-gameover'),
     };
     this.hudEl = q('hud');
     this.crosshairEl = q('crosshair');
@@ -88,6 +102,7 @@ export class UIManager {
     this.floatWrap = q('float-feedback');
     this.fxSplat = q('fx-splat');
     this.fxStink = q('fx-stink');
+    this.fxGiantAura = q('fx-giant-aura');
 
     this.loadFill = q('loading-bar-fill');
     this.loadText = q('loading-text');
@@ -95,12 +110,20 @@ export class UIManager {
     this.hudDay = q('hud-day');
     this.hudClock = q('hud-clock');
     this.hudTask = q('hud-task');
-    this.hudSanVal = q('hud-san-val');
-    this.hudSanBar = q('hud-san-bar');
+    this.hudChaosRow = q('hud-chaos-row');
+    this.chaosBots = q('chaos-bots');
+    this.chaosMeats = q('chaos-meats');
+    this.chaosGiants = q('chaos-giants');
+
+    this.statBox = q('stat-box');
+    this.hudHungerLabel = q('hud-hunger-label');
+    this.hudHungerVal = q('hud-hunger-val');
+    this.hudHungerBar = q('hud-hunger-bar');
     this.hudStamBar = q('hud-stam-bar');
     this.hudCoins = q('hud-coins');
-    this.hudMaskRow = q('hud-mask-row');
-    this.hudMaskVal = q('hud-mask-val');
+    this.hudSuctionBadge = q('hud-suction-badge');
+    this.hudFlameBadge = q('hud-flame-badge');
+    this.hudCuminBadge = q('hud-cumin-badge');
     this.hudGloveBadge = q('hud-glove-badge');
     this.hudBoostBadge = q('hud-boost-badge');
     this.btnMuteHud = q('btn-hud-mute');
@@ -125,17 +148,28 @@ export class UIManager {
       this.slotEls.push(el);
     });
 
+    // Category tabs inside Pocket Mall
+    const tabsWrap = q('shop-tabs');
+    this.shopTabBtns = Array.from(tabsWrap.querySelectorAll('button.mall-tab'));
+    for (const btn of this.shopTabBtns) {
+      btn.addEventListener('click', () => {
+        this.activeCategory = (btn.dataset.cat as 'all' | ShopCategory) || 'all';
+        for (const b of this.shopTabBtns) b.classList.toggle('active', b === btn);
+        this.renderShopItems();
+      });
+    }
+
     // Buttons
     q('btn-start').addEventListener('click', () => actions.onStartGame());
+    q('btn-hud-shop').addEventListener('click', () => actions.onOpenShop());
     q('btn-shop-close').addEventListener('click', () => actions.onCloseShop());
+    q('btn-shop-close-x').addEventListener('click', () => actions.onCloseShop());
     q('btn-mai-quit').addEventListener('click', () => actions.onAbortMaimai());
     q('btn-resume').addEventListener('click', () => actions.onTogglePause());
     q('btn-pause-retry').addEventListener('click', () => actions.onRetryDay());
     q('btn-pause-title').addEventListener('click', () => actions.onReturnTitle());
     q('btn-next-day').addEventListener('click', () => actions.onNextDay());
     q('btn-clear-title').addEventListener('click', () => actions.onReturnTitle());
-    q('btn-retry').addEventListener('click', () => actions.onRetryDay());
-    q('btn-go-title').addEventListener('click', () => actions.onReturnTitle());
     q('btn-hud-pause').addEventListener('click', () => actions.onTogglePause());
 
     const handleMute = () => {
@@ -169,11 +203,13 @@ export class UIManager {
     } else if (state === 'title') {
       this.screens.title.classList.add('active');
       this.hudEl.classList.add('hidden');
+      this.fxGiantAura.classList.remove('active');
     } else if (state === 'playing') {
       this.hudEl.classList.remove('hidden');
     } else if (state === 'shop') {
       this.hudEl.classList.remove('hidden');
       this.screens.shop.classList.add('active');
+      this.shopMsgEl.className = 'shop-msg';
       this.shopMsgEl.textContent = '';
       this.renderShopItems();
     } else if (state === 'maimai') {
@@ -185,9 +221,6 @@ export class UIManager {
     } else if (state === 'day_clear') {
       this.hudEl.classList.add('hidden');
       this.screens.day_clear.classList.add('active');
-    } else if (state === 'game_over') {
-      this.hudEl.classList.add('hidden');
-      this.screens.game_over.classList.add('active');
     }
   }
 
@@ -195,33 +228,64 @@ export class UIManager {
     this.shopCoinsEl.textContent = `¥ ${this.lastHudCoins}`;
     this.shopListEl.innerHTML = '';
 
-    for (const item of SHOP_ITEMS) {
-      const ownedGloves = item.id === 'gloves' && this.lastHasGloves;
-      const canAfford = this.lastHudCoins >= item.price && !ownedGloves;
-      const row = document.createElement('div');
-      row.className = 'shop-row';
-      row.innerHTML = `
-        <div class="shop-info">
-          <div class="shop-name">${item.name}</div>
-          <div class="shop-desc">${item.summary}</div>
+    const filtered =
+      this.activeCategory === 'all'
+        ? SHOP_ITEMS
+        : SHOP_ITEMS.filter((i) => i.category === this.activeCategory);
+
+    for (const item of filtered) {
+      const owned =
+        (item.id === 'flamethrower' && this.lastHasFlamethrower) ||
+        (item.id === 'vacuum_amp' && this.lastHasVacuumAmp) ||
+        (item.id === 'gloves' && this.lastHasGloves);
+      const canAfford = this.lastHudCoins >= item.price && !owned;
+      const featured = item.id === 'stove' || item.id === 'flamethrower' || item.id === 'maggot_pill';
+
+      const card = document.createElement('div');
+      card.className = `mall-card${featured ? ' featured' : ''}`;
+
+      let btnLabel = '购买';
+      if (owned) btnLabel = '已拥有';
+      else if (item.id === 'stove') btnLabel = '放置';
+      else if (item.id === 'maggot_pill' || item.id === 'cumin_spice') btnLabel = '使用';
+
+      card.innerHTML = `
+        <div class="mall-card-top">
+          <div class="mall-icon-box">${item.icon}</div>
+          <div>
+            <div class="mall-card-head">
+              <span class="mall-item-name">${item.name}</span>
+              <span class="mall-item-tag">${item.tag}</span>
+            </div>
+            <div class="mall-item-desc">${item.summary}</div>
+          </div>
         </div>
-        <button class="shop-buy-btn" ${canAfford ? '' : 'disabled'}>
-          ${ownedGloves ? '已购' : `¥${item.price}`}
-        </button>
+        <div class="mall-card-foot">
+          <div class="mall-price">¥ ${item.price}</div>
+          <button class="mall-buy-btn${owned ? ' owned' : ''}" ${canAfford ? '' : 'disabled'}>
+            ${btnLabel}
+          </button>
+        </div>
       `;
-      const btn = row.querySelector('button')!;
+
+      const btn = card.querySelector('button')!;
       btn.addEventListener('click', () => {
         const res = this.actions.onBuyItem(item.id);
         this.shopMsgEl.textContent = res.msg;
         this.shopMsgEl.className = `shop-msg ${res.ok ? 'ok' : 'err'}`;
-        this.renderShopItems();
+        if (!res.autoClose) {
+          this.renderShopItems();
+        }
       });
-      this.shopListEl.appendChild(row);
+
+      this.shopListEl.appendChild(card);
     }
   }
 
   public updateHud(h: HudSnapshot): void {
     this.lastHudCoins = h.coins;
+    this.lastHasFlamethrower = h.hasFlamethrower;
+    this.lastHasVacuumAmp = h.hasVacuumAmp;
     this.lastHasGloves = h.hasGloves;
 
     this.hudDay.textContent = `第 ${h.dayCfg.day} 天`;
@@ -229,21 +293,47 @@ export class UIManager {
     this.hudTask.textContent =
       h.objectiveDist > 3 ? `${h.objectiveText}（${h.objectiveDist}m）` : h.objectiveText;
 
-    const sanInt = Math.ceil(h.san);
-    this.hudSanVal.textContent = String(sanInt);
-    this.hudSanBar.style.width = `${Math.max(0, Math.min(100, h.san))}%`;
-    this.hudSanBar.classList.toggle('low', sanInt <= 30);
+    // Live Chaos Chips
+    const hasChaos = h.activeTransformers > 0 || h.activeMeats > 0 || h.activeGiantMaggots > 0;
+    this.hudChaosRow.classList.toggle('hidden', !hasChaos);
+    this.chaosBots.classList.toggle('hidden', h.activeTransformers <= 0);
+    this.chaosBots.textContent = `变形金刚 ${h.activeTransformers}`;
+    this.chaosMeats.classList.toggle('hidden', h.activeMeats <= 0);
+    this.chaosMeats.textContent = `蛆肉 ${h.activeMeats}`;
+    this.chaosGiants.classList.toggle('hidden', h.activeGiantMaggots <= 0);
+    this.chaosGiants.textContent = `大蛆 ${h.activeGiantMaggots}`;
+
+    // Hunger & Giant Maggot Form
+    const hungerInt = Math.ceil(h.hunger);
+    this.statBox.classList.toggle('giant-mode', h.isGiantMaggot);
+    this.fxGiantAura.classList.toggle('active', h.isGiantMaggot);
+    if (h.isGiantMaggot) {
+      this.hudHungerLabel.textContent = '大蛆';
+      this.hudHungerVal.textContent = '0';
+      this.hudHungerBar.className = 'bar-fill hunger giant';
+    } else {
+      this.hudHungerLabel.textContent = '饥饿';
+      this.hudHungerVal.textContent = String(hungerInt);
+      this.hudHungerBar.style.width = `${Math.max(0, Math.min(100, h.hunger))}%`;
+      this.hudHungerBar.className = `bar-fill hunger${hungerInt <= 25 ? ' low' : ''}`;
+    }
 
     this.hudStamBar.style.width = `${Math.max(0, Math.min(100, h.stamina))}%`;
     this.hudCoins.textContent = String(h.coins);
 
-    if (h.gasMaskCharges > 0) {
-      this.hudMaskRow.classList.remove('hidden');
-      this.hudMaskVal.textContent = `${h.gasMaskCharges}`;
-    } else {
-      this.hudMaskRow.classList.add('hidden');
-    }
+    this.hudSuctionBadge.classList.toggle('hidden', h.capturedMaggots <= 0);
+    this.hudSuctionBadge.textContent = `已吸 ${h.capturedMaggots}/${h.captureCap}`;
+    this.hudSuctionBadge.classList.toggle('has-worms', h.capturedMaggots > 0);
+    this.hudFlameBadge.classList.toggle('hidden', !h.hasFlamethrower);
     this.hudGloveBadge.classList.toggle('hidden', !h.hasGloves);
+
+    if (h.cuminBuffSec > 0) {
+      this.hudCuminBadge.classList.remove('hidden');
+      this.hudCuminBadge.textContent = `孜然 ${Math.ceil(h.cuminBuffSec)}s`;
+    } else {
+      this.hudCuminBadge.classList.add('hidden');
+    }
+
     if (h.speedBoostSec > 0) {
       this.hudBoostBadge.classList.remove('hidden');
       this.hudBoostBadge.textContent = `提速 ${Math.ceil(h.speedBoostSec)}s`;
@@ -282,26 +372,25 @@ export class UIManager {
     if (this.toastTimer !== null) window.clearTimeout(this.toastTimer);
     this.toastTimer = window.setTimeout(() => {
       this.toastEl.classList.add('hidden');
-    }, 3400);
+    }, 3200);
   }
 
-  public showFloatFeedback(coinsDelta: number, sanDelta: number, label?: string): void {
+  public showFloatFeedback(coinsDelta: number, label?: string): void {
     const tag = document.createElement('div');
     tag.className = 'float-item';
-    const prefix = label ? `${label} ` : '';
-    const sanStr = Math.abs(sanDelta) >= 0.5 ? `  SAN ${sanDelta.toFixed(1)}` : '';
-    tag.innerHTML = `<span class="fl-coin">${prefix}+${coinsDelta} 币</span><span class="fl-san">${sanStr}</span>`;
+    const labelHtml = label ? `<span class="fl-label">${label}</span>` : '';
+    const coinHtml = coinsDelta > 0 ? `<span class="fl-coin">+${coinsDelta} 币</span>` : '';
+    tag.innerHTML = `${labelHtml}${coinHtml}`;
     this.floatWrap.appendChild(tag);
-    window.setTimeout(() => tag.remove(), 900);
+    window.setTimeout(() => tag.remove(), 920);
   }
 
-  public flashSplat(isStink: boolean): void {
-    this.fxSplat.classList.toggle('stink', isStink);
-    this.fxSplat.classList.add('active');
+  public flashSplat(kind: 'splat' | 'stink' | 'sacred' | 'boom'): void {
+    this.fxSplat.className = `fx-layer active ${kind}`;
     if (this.splatTimer !== null) window.clearTimeout(this.splatTimer);
     this.splatTimer = window.setTimeout(() => {
       this.fxSplat.classList.remove('active');
-    }, 180);
+    }, kind === 'sacred' ? 320 : 210);
   }
 
   public updateMaimaiHud(pct: number, _combo: number, prog: number): void {
@@ -318,12 +407,5 @@ export class UIManager {
     q('clear-stomped').textContent = `${s.stompedToday} 只`;
     q('clear-spent').textContent = `¥ ${s.spentToday}`;
     q('clear-coins').textContent = `¥ ${s.coinsLeft}`;
-  }
-
-  public renderGameOver(s: GameOverSummary): void {
-    const q = (id: string) => document.getElementById(id)!;
-    q('go-title').textContent = '心态崩了';
-    q('go-desc').textContent = '一路踩得太恶心，受不了了，直接回家躺平算了。';
-    q('go-stat').textContent = `第 ${s.day} 天 · 已踩 ${s.stompedToday} 只 · 身上剩 ¥${s.coins}`;
   }
 }
