@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import type { AudioSynth } from './AudioSynth';
 import type { BuiltCityWorld, DestructibleBuilding } from './CityWorld';
 import { CITY_GRID, GAME_CONSTANTS } from './config';
+import {
+  buildGiantBuildingMaggot,
+  buildRoastedMeatMesh,
+  type DanglingCableRig,
+  type GiantRubbleChunk,
+  type GiantSegmentRig,
+  type MandibleRig,
+} from './GiantMaggotBuilder';
 import type { ParticleSystem } from './ParticleSystem';
 
 export interface CookingStove {
@@ -41,17 +49,6 @@ export interface MaggotMeat {
   alive: boolean;
 }
 
-interface RubbleChunk {
-  mesh: THREE.Mesh;
-  pos: THREE.Vector3;
-  vel: THREE.Vector3;
-  rot: THREE.Euler;
-  rotVel: THREE.Vector3;
-  startAssemblePos: THREE.Vector3;
-  segIndex: number;
-  localOffset: THREE.Vector3;
-}
-
 export interface BuildingGiantMaggot {
   id: number;
   group: THREE.Group;
@@ -67,12 +64,21 @@ export interface BuildingGiantMaggot {
   cookProgress: number;
   wigglePhase: number;
   smokeTick: number;
+  dustTick: number;
+  charSparkTick: number;
   alive: boolean;
-  chunks: RubbleChunk[];
+  chunks: GiantRubbleChunk[];
   segments: THREE.Mesh[];
+  segmentRigs: GiantSegmentRig[];
+  segWorldPositions: THREE.Vector3[];
+  segRadii: number[];
   fleshMats: THREE.MeshStandardMaterial[];
   shellMats: THREE.MeshStandardMaterial[];
+  baseFleshColors: THREE.Color[];
+  baseShellColors: THREE.Color[];
   headGroup: THREE.Group;
+  mandibles: MandibleRig[];
+  danglingCables: DanglingCableRig[];
 }
 
 interface WreckPart {
@@ -122,13 +128,16 @@ export class ChaosSystem {
   private matDarkIron = new THREE.MeshStandardMaterial({ color: 0x1b1d22, metalness: 0.65, roughness: 0.42 });
   private matPropane = new THREE.MeshStandardMaterial({ color: 0xd93829, metalness: 0.25, roughness: 0.4 });
   private matBrass = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.8, roughness: 0.25 });
-  private matBone = new THREE.MeshStandardMaterial({ color: 0xf7f3e8, roughness: 0.5 });
+  private matBone = new THREE.MeshStandardMaterial({ color: 0xede6d3, roughness: 0.58 });
   private matTire = new THREE.MeshStandardMaterial({ color: 0x191b20, roughness: 0.88 });
-  private matRebar = new THREE.MeshStandardMaterial({ color: 0x573b2c, metalness: 0.7, roughness: 0.55 });
 
   private geoBox = new THREE.BoxGeometry(1, 1, 1);
   private geoCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 12);
   private geoSphere = new THREE.SphereGeometry(0.5, 14, 10);
+
+  private tmpRoastColor = new THREE.Color();
+  private tmpCharColor = new THREE.Color(0x3a1808);
+  private tmpSootColor = new THREE.Color(0x211b18);
 
   constructor(scene: THREE.Scene, audio: AudioSynth, particles: ParticleSystem) {
     this.scene = scene;
@@ -369,70 +378,8 @@ export class ChaosSystem {
       this.root.remove(old.group);
     }
 
-    const g = new THREE.Group();
     const isGiant = kind === 'giant';
-    const scale = isGiant ? 2.5 : 1.0;
-
-    // Glossy seared golden-brown meat chunk!
-    const meatMat = new THREE.MeshStandardMaterial({
-      color: spiced ? 0xf59e0b : isGiant ? 0xb8521c : 0xc96228,
-      emissive: spiced ? 0x92400e : isGiant ? 0x5c1d06 : 0x3b1204,
-      emissiveIntensity: spiced ? 0.65 : isGiant ? 0.45 : 0.25,
-      roughness: 0.22,
-      metalness: 0.08,
-    });
-
-    // Plump segmented roast silhouette
-    const segs = isGiant ? 4 : 3;
-    for (let i = 0; i < segs; i++) {
-      const t = (i / (segs - 1) - 0.5) * 0.72 * scale;
-      const r = (0.34 - Math.abs(i - (segs - 1) * 0.5) * 0.05) * scale;
-      const chunk = new THREE.Mesh(this.geoSphere, meatMat);
-      chunk.scale.set(r * 2.1, r * 1.55, r * 1.9);
-      chunk.position.set(t, 0.34 * scale, 0);
-      chunk.castShadow = true;
-      g.add(chunk);
-    }
-
-    // Dark sear grill stripes across the top
-    const charMat = new THREE.MeshStandardMaterial({ color: 0x3a1808, roughness: 0.85 });
-    for (const sx of [-0.24, 0, 0.24]) {
-      const stripe = new THREE.Mesh(this.geoBox, charMat);
-      stripe.scale.set(0.06 * scale, 0.04 * scale, 0.58 * scale);
-      stripe.position.set(sx * scale, 0.56 * scale, 0);
-      stripe.rotation.y = 0.25;
-      g.add(stripe);
-    }
-
-    // Iconic cartoon roast bone sticking out both ends!
-    const boneShaft = new THREE.Mesh(this.geoCyl, this.matBone);
-    boneShaft.rotation.z = Math.PI / 2;
-    boneShaft.scale.set(0.12 * scale, 1.38 * scale, 0.12 * scale);
-    boneShaft.position.set(0, 0.34 * scale, 0);
-    g.add(boneShaft);
-
-    for (const side of [-1, 1]) {
-      for (const oy of [-0.055, 0.055]) {
-        const knob = new THREE.Mesh(this.geoSphere, this.matBone);
-        knob.scale.setScalar(0.14 * scale);
-        knob.position.set(side * 0.7 * scale, (0.34 + oy) * scale, 0);
-        g.add(knob);
-      }
-    }
-
-    // Glowing golden pickup halo ring on the ground
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: isGiant ? 0xfbbf24 : spiced ? 0xfde047 : 0xfb923c,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: isGiant ? 0.72 : 0.48,
-      depthWrite: false,
-    });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.45 * scale, 0.62 * scale, 24), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.03;
-    g.add(ring);
-
+    const g = buildRoastedMeatMesh(kind, spiced, this.matBone);
     g.position.set(x, y, z);
     this.root.add(g);
 
@@ -445,7 +392,7 @@ export class ChaosSystem {
       y,
       z,
       vx: launchVel ? launchVel[0] : (Math.random() - 0.5) * 3.0,
-      vy: launchVel ? launchVel[1] : isGiant ? 7.2 : 4.6,
+      vy: launchVel ? launchVel[1] : isGiant ? 8.4 : 4.6,
       vz: launchVel ? launchVel[2] : (Math.random() - 0.5) * 3.0,
       grounded: false,
       age: 0,
@@ -490,168 +437,179 @@ export class ChaosSystem {
   }
 
   /**
-   * Shatter a City Building into concrete/window debris chunks that levitate &
-   * magnetically reassemble into an ULTRA-SLOW GIANT ARCHITECTURAL MAGGOT!
+   * Shatter a City Building into 56~70 diverse architectural debris assemblies that levitate &
+   * magnetically reassemble into a KAIJU-SCALE ARCHITECTURAL MAGGOT (28m~40m long, 5m~7.2m radius)!
    */
   public spawnFromShatteredBuilding(b: DestructibleBuilding): BuildingGiantMaggot {
-    // Keep max 6 giant building maggots alive at once for crisp 60fps
-    if (this.giantMaggots.length >= 6) {
+    // Keep max 5 Kaiju giant building maggots alive at once for crisp 60fps
+    if (this.giantMaggots.length >= 5) {
       const old = this.giantMaggots.shift()!;
       old.alive = false;
       this.root.remove(old.group);
     }
 
-    const g = new THREE.Group();
-    this.root.add(g);
+    const built = buildGiantBuildingMaggot(b);
+    this.root.add(built.group);
 
     this.audio.playBuildingCollapse();
-    this.particles.emitWallDust(new THREE.Vector3(b.x, 3.0, b.z), 42, 2.4);
-    this.particles.emitWallDust(new THREE.Vector3(b.x, 8.0, b.z), 32, 2.8);
-
-    const segCount = 9;
-    const length = 10.6;
-    const chunks: RubbleChunk[] = [];
-    const segments: THREE.Mesh[] = [];
-    const fleshMats: THREE.MeshStandardMaterial[] = [];
-    const shellMats: THREE.MeshStandardMaterial[] = [];
-
-    const wallMat = new THREE.MeshStandardMaterial({ color: b.wallColor, roughness: 0.82 });
-    const winMat = new THREE.MeshStandardMaterial({ color: b.windowColor, roughness: 0.25, metalness: 0.45 });
-    shellMats.push(wallMat, winMat);
-
-    // 1. Spawn 24 shattering rubble blocks from the building volume
-    for (let i = 0; i < 24; i++) {
-      const isWin = i % 3 === 1;
-      const mat = (isWin ? winMat : wallMat).clone();
-      shellMats.push(mat);
-      const mesh = new THREE.Mesh(this.geoBox, mat);
-      const sx = 1.1 + Math.random() * 1.4;
-      const sy = 0.8 + Math.random() * 1.2;
-      const sz = 1.1 + Math.random() * 1.4;
-      mesh.scale.set(sx, sy, sz);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-
-      const rx = b.x + (Math.random() - 0.5) * b.hx * 1.6;
-      const ry = 1.2 + Math.random() * Math.min(14, b.height * 0.65);
-      const rz = b.z + (Math.random() - 0.5) * b.hz * 1.6;
-      mesh.position.set(rx, ry, rz);
-      g.add(mesh);
-
-      const ang = Math.atan2(rz - b.z, rx - b.x) + (Math.random() - 0.5) * 0.6;
-      const spd = 4.5 + Math.random() * 9.5;
-      const segIdx = i % segCount;
-      chunks.push({
-        mesh,
-        pos: new THREE.Vector3(rx, ry, rz),
-        vel: new THREE.Vector3(Math.cos(ang) * spd, 4.5 + Math.random() * 8.5, Math.sin(ang) * spd),
-        rot: new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6),
-        rotVel: new THREE.Vector3((Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6),
-        startAssemblePos: new THREE.Vector3(),
-        segIndex: segIdx,
-        localOffset: new THREE.Vector3(
-          (Math.random() - 0.5) * 1.4,
-          0.6 + Math.random() * 1.5,
-          (Math.random() - 0.5) * 0.9
-        ),
-      });
+    // Multi-elevation massive demolition concrete dust plumes
+    const dustHeights = [2.5, Math.min(10, b.height * 0.4), Math.min(20, b.height * 0.78)];
+    for (const dh of dustHeights) {
+      this.particles.emitWallDust(new THREE.Vector3(b.x, dh, b.z), 36, 3.6);
     }
 
-    // 2. Build the glowing fleshy inner-core segments (appear as rubble snaps together!)
-    for (let s = 0; s < segCount; s++) {
-      const u = s / (segCount - 1); // 0 = tail, 1 = head
-      const taper = 0.65 + Math.sin(u * Math.PI) * 0.52;
-      const fleshMat = new THREE.MeshStandardMaterial({
-        color: 0xe8d9b4,
-        emissive: 0x3b2608,
-        emissiveIntensity: 0.2,
-        roughness: 0.32,
-      });
-      fleshMats.push(fleshMat);
-      const seg = new THREE.Mesh(this.geoSphere, fleshMat);
-      seg.scale.set(2.4 * taper, 2.0 * taper, 1.95 * taper);
-      seg.visible = false;
-      seg.castShadow = true;
-      g.add(seg);
-      segments.push(seg);
+    const yaw = Math.random() * Math.PI * 2;
+    const fwdX = Math.sin(yaw);
+    const fwdZ = Math.cos(yaw);
+    const groundY = CITY_GRID.SIDEWALK_Y;
+    for (let s = 0; s < built.segCount; s++) {
+      const u = s / Math.max(1, built.segCount - 1) - 0.5;
+      const distAlong = u * built.length;
+      built.segWorldPositions[s].set(
+        b.x + fwdX * distAlong,
+        groundY + built.segmentRigs[s].baseRadiusY * 0.82,
+        b.z + fwdZ * distAlong
+      );
     }
-
-    // 3. Architectural Maggot Head (glowing amber eyes + twisted steel rebar mandibles!)
-    const headGroup = new THREE.Group();
-    headGroup.visible = false;
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-    for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(this.geoSphere, eyeMat);
-      eye.scale.setScalar(0.46);
-      eye.position.set(side * 0.68, 0.55, 0.95);
-      headGroup.add(eye);
-
-      const rebar = new THREE.Mesh(this.geoCyl, this.matRebar);
-      rebar.scale.set(0.14, 1.45, 0.14);
-      rebar.position.set(side * 0.52, -0.1, 1.35);
-      rebar.rotation.set(Math.PI * 0.42, 0, side * -0.35);
-      headGroup.add(rebar);
-    }
-    g.add(headGroup);
 
     const giant: BuildingGiantMaggot = {
       id: this.nextId++,
-      group: g,
+      group: built.group,
       phase: 'shatter',
       phaseTimer: 0,
       x: b.x,
-      y: CITY_GRID.SIDEWALK_Y,
+      y: groundY,
       z: b.z,
-      yaw: Math.random() * Math.PI * 2,
-      speed: 0.52, // ULTRA-SLOW MAJESTIC BUILDING MAGGOT!
-      radius: 2.35,
-      length,
+      yaw,
+      speed: 0.68, // Heavy, ominous Kaiju peristaltic crawl
+      radius: built.radius,
+      length: built.length,
       cookProgress: 0,
       wigglePhase: Math.random() * Math.PI * 2,
       smokeTick: 0,
+      dustTick: 0,
+      charSparkTick: 0,
       alive: true,
-      chunks,
-      segments,
-      fleshMats,
-      shellMats,
-      headGroup,
+      chunks: built.chunks,
+      segments: built.segments,
+      segmentRigs: built.segmentRigs,
+      segWorldPositions: built.segWorldPositions,
+      segRadii: built.segRadii,
+      fleshMats: built.fleshMats,
+      shellMats: built.shellMats,
+      baseFleshColors: built.baseFleshColors,
+      baseShellColors: built.baseShellColors,
+      headGroup: built.headGroup,
+      mandibles: built.mandibles,
+      danglingCables: built.danglingCables,
     };
     this.giantMaggots.push(giant);
     return giant;
   }
 
-  /** Apply flamethrower heat cone to Giant Building Maggots! */
-  public applyFlameToGiantMaggots(origin: THREE.Vector3, dir: THREE.Vector3, range: number, coneCos: number, dt: number): void {
-    const heatRate = 0.42; // ~2.4s of roaring fire roasts a whole building maggot into Giant Meat!
+  /**
+   * Apply flamethrower heat cone to Kaiju Giant Building Maggots!
+   * Iterates over every body segment along the 28m~40m spine so torching ANY part
+   * (head, flanks, or tail) reliably heats and roasts the monster.
+   */
+  public applyFlameToGiantMaggots(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    range: number,
+    coneCos: number,
+    dt: number
+  ): void {
+    const heatRate = 0.4; // ~2.5s of sustained roasting cooks a Kaiju maggot
+    const dirLen = Math.max(0.0001, dir.length());
+    const dxNorm = dir.x / dirLen;
+    const dyNorm = dir.y / dirLen;
+    const dzNorm = dir.z / dirLen;
+    const coneSin = Math.sqrt(Math.max(0.02, 1 - coneCos * coneCos));
+
     for (let i = 0; i < this.giantMaggots.length; i++) {
       const gm = this.giantMaggots[i];
       if (!gm.alive || gm.phase === 'shatter') continue;
-      const dx = gm.x - origin.x;
-      const dy = gm.y + 1.4 - origin.y;
-      const dz = gm.z - origin.z;
-      const dist = Math.hypot(dx, dy, dz);
-      if (dist > range + gm.radius + 1.5) continue;
-      const dot = (dx * dir.x + dy * dir.y + dz * dir.z) / Math.max(0.01, dist);
-      if (dot >= coneCos - 0.12 || dist < gm.radius + 1.8) {
-        gm.cookProgress = Math.min(1.05, gm.cookProgress + heatRate * dt);
+
+      let hitCount = 0;
+      let bestHitDist = Infinity;
+      let hitSegIdx = -1;
+
+      const segCount = gm.segWorldPositions.length;
+      for (let s = 0; s < segCount; s++) {
+        const sp = gm.segWorldPositions[s];
+        const segR = gm.segRadii[s];
+        const vx = sp.x - origin.x;
+        const vy = sp.y - origin.y;
+        const vz = sp.z - origin.z;
+        const dist = Math.hypot(vx, vy, vz);
+        if (dist > range + segR + 2.2) continue;
+
+        // Closest point on the finite flame ray [origin, origin + dir * range]
+        const proj = Math.max(0, Math.min(range, vx * dxNorm + vy * dyNorm + vz * dzNorm));
+        const cx = origin.x + dxNorm * proj;
+        const cy = origin.y + dyNorm * proj;
+        const cz = origin.z + dzNorm * proj;
+        const perpDist = Math.hypot(sp.x - cx, sp.y - cy, sp.z - cz);
+        const coneRadiusAtProj = proj * coneSin + 1.15;
+
+        if (perpDist <= segR + coneRadiusAtProj || dist <= segR + 2.4) {
+          hitCount++;
+          if (dist < bestHitDist) {
+            bestHitDist = dist;
+            hitSegIdx = s;
+          }
+        }
+      }
+
+      if (hitCount > 0 && hitSegIdx >= 0) {
+        const multiBonus = Math.min(1.25, 1.0 + (hitCount - 1) * 0.06);
+        gm.cookProgress = Math.min(1.05, gm.cookProgress + heatRate * multiBonus * dt);
         gm.smokeTick -= dt;
         if (gm.smokeTick <= 0) {
-          gm.smokeTick = 0.08;
-          this.particles.emitWhiteSmoke(new THREE.Vector3(gm.x, gm.y + 2.2, gm.z), 5, 1.8, 1.9);
+          gm.smokeTick = 0.075;
+          const hp = gm.segWorldPositions[hitSegIdx];
+          const hr = gm.segRadii[hitSegIdx];
+          this.particles.emitWhiteSmoke(
+            new THREE.Vector3(hp.x, hp.y + hr * 0.55, hp.z),
+            7,
+            hr * 0.65,
+            2.4
+          );
+          this.particles.emitSparks(
+            new THREE.Vector3(hp.x, hp.y + hr * 0.25, hp.z),
+            6,
+            0xff9f1c
+          );
           this.audio.playSizzle();
         }
       }
     }
   }
 
-  /** Explosions also sear nearby Giant Building Maggots! */
+  /** Explosions sear any Giant Building Maggot whose segments fall inside the blast radius! */
   public applyExplosionHeatToGiantMaggots(x: number, z: number, radius: number, heatAmount: number): void {
     for (let i = 0; i < this.giantMaggots.length; i++) {
       const gm = this.giantMaggots[i];
       if (!gm.alive || gm.phase === 'shatter') continue;
-      if (Math.hypot(gm.x - x, gm.z - z) < radius + gm.radius) {
+
+      let closestIdx = -1;
+      let closestDist = Infinity;
+      for (let s = 0; s < gm.segWorldPositions.length; s++) {
+        const sp = gm.segWorldPositions[s];
+        const segR = gm.segRadii[s];
+        const d = Math.hypot(sp.x - x, sp.z - z);
+        if (d < radius + segR && d < closestDist) {
+          closestDist = d;
+          closestIdx = s;
+        }
+      }
+
+      if (closestIdx >= 0) {
         gm.cookProgress = Math.min(1.05, gm.cookProgress + heatAmount);
-        this.particles.emitWhiteSmoke(new THREE.Vector3(gm.x, gm.y + 2.4, gm.z), 8, 2.0, 2.2);
+        const hp = gm.segWorldPositions[closestIdx];
+        const hr = gm.segRadii[closestIdx];
+        this.particles.emitWhiteSmoke(new THREE.Vector3(hp.x, hp.y + hr * 0.6, hp.z), 10, hr * 0.7, 2.6);
+        this.particles.emitSparks(new THREE.Vector3(hp.x, hp.y + hr * 0.3, hp.z), 10, 0xff7b00);
       }
     }
   }
@@ -668,7 +626,10 @@ export class ChaosSystem {
     const count = isHeavy ? 10 : 7;
     for (let i = 0; i < count; i++) {
       const isWheel = i < 4;
-      const mesh = new THREE.Mesh(isWheel ? this.geoCyl : this.geoBox, isWheel ? this.matTire : i === 4 ? this.matDarkIron : paintMat);
+      const mesh = new THREE.Mesh(
+        isWheel ? this.geoCyl : this.geoBox,
+        isWheel ? this.matTire : i === 4 ? this.matDarkIron : paintMat
+      );
       if (isWheel) {
         mesh.scale.set(0.75, 0.32, 0.75);
       } else if (i === 4) {
@@ -722,7 +683,7 @@ export class ChaosSystem {
 
     this.particles.emitExplosion(new THREE.Vector3(x, y, z), scale);
     this.audio.playExplosion(scale);
-    this.applyExplosionHeatToGiantMaggots(x, z, 7.5 * scale, 0.48);
+    this.applyExplosionHeatToGiantMaggots(x, z, 8.5 * scale, 0.46);
   }
 
   public update(dt: number, world: BuiltCityWorld, playerPos: THREE.Vector3): ChaosUpdateFeedback {
@@ -844,21 +805,21 @@ export class ChaosSystem {
         }
       }
       m.group.position.set(m.x, m.y + (m.grounded ? Math.sin(now * 3.5 + m.id) * 0.06 : 0), m.z);
-      m.group.rotation.y += dt * (m.kind === 'giant' ? 0.55 : 0.95);
+      m.group.rotation.y += dt * (m.kind === 'giant' ? 0.45 : 0.95);
 
       m.steamTick -= dt;
       if (m.steamTick <= 0) {
         m.steamTick = m.kind === 'giant' ? 0.14 : 0.32;
         this.particles.emitWhiteSmoke(
-          new THREE.Vector3(m.x, m.y + (m.kind === 'giant' ? 1.4 : 0.55), m.z),
-          m.kind === 'giant' ? 3 : 1,
-          m.kind === 'giant' ? 1.0 : 0.25,
-          m.kind === 'giant' ? 1.4 : 0.55
+          new THREE.Vector3(m.x, m.y + (m.kind === 'giant' ? 1.85 : 0.55), m.z),
+          m.kind === 'giant' ? 4 : 1,
+          m.kind === 'giant' ? 1.35 : 0.25,
+          m.kind === 'giant' ? 1.7 : 0.55
         );
       }
     }
 
-    // 3. Update Shattered-Building Giant Ultra-Slow Maggots!
+    // 3. Update Shattered-Building KAIJU Giant Maggots (28m~40m long, 14~16 segments, 56~70 ruins)!
     for (let i = this.giantMaggots.length - 1; i >= 0; i--) {
       const gm = this.giantMaggots[i];
       if (!gm.alive) {
@@ -866,18 +827,26 @@ export class ChaosSystem {
         continue;
       }
       gm.phaseTimer += dt;
-      gm.wigglePhase += dt * 1.65; // Heavy, slow, ominous undulation!
+      // Heavy, slow, ominous peristaltic wave (accelerates slightly when roasting in pain)
+      const heatAgitate = 1.0 + gm.cookProgress * 0.55;
+      gm.wigglePhase += dt * 1.42 * heatAgitate;
 
       if (gm.phase === 'shatter') {
+        gm.dustTick -= dt;
         for (const ch of gm.chunks) {
-          ch.vel.y -= 20.0 * dt;
+          ch.vel.y -= 21.5 * dt;
           ch.pos.addScaledVector(ch.vel, dt);
-          const gy = world.getGroundHeight(ch.pos.x, ch.pos.z, ch.pos.y) + 0.45;
+          const gy = world.getGroundHeight(ch.pos.x, ch.pos.z, ch.pos.y) + 0.65;
           if (ch.pos.y < gy) {
             ch.pos.y = gy;
-            ch.vel.y *= -0.28;
-            ch.vel.x *= 0.65;
-            ch.vel.z *= 0.65;
+            if (ch.vel.y < -4.0 && gm.dustTick <= 0) {
+              this.particles.emitWallDust(ch.pos, 4, 1.8);
+              gm.dustTick = 0.06;
+            }
+            ch.vel.y *= -0.24;
+            ch.vel.x *= 0.62;
+            ch.vel.z *= 0.62;
+            ch.rotVel.multiplyScalar(0.75);
           }
           ch.rot.x += ch.rotVel.x * dt;
           ch.rot.y += ch.rotVel.y * dt;
@@ -885,69 +854,102 @@ export class ChaosSystem {
           ch.mesh.position.copy(ch.pos);
           ch.mesh.rotation.copy(ch.rot);
         }
-        if (gm.phaseTimer >= 1.25) {
+        if (gm.phaseTimer >= 1.55) {
           gm.phase = 'assembling';
           gm.phaseTimer = 0;
           for (const ch of gm.chunks) {
             ch.startAssemblePos.copy(ch.pos);
+            ch.startAssembleRot.copy(ch.rot);
           }
-          this.particles.emitSacredBurst(new THREE.Vector3(gm.x, gm.y + 1.8, gm.z), 28);
+          this.particles.emitWallDust(new THREE.Vector3(gm.x, gm.y + 3.5, gm.z), 36, 3.8);
+          this.particles.emitSacredBurst(new THREE.Vector3(gm.x, gm.y + 4.0, gm.z), 32);
         }
       } else if (gm.phase === 'assembling') {
-        const t = Math.min(1, gm.phaseTimer / 1.65);
+        const assembleDur = 2.15;
+        const t = Math.min(1, gm.phaseTimer / assembleDur);
         const ease = t * t * (3 - 2 * t);
         const fwdX = Math.sin(gm.yaw);
         const fwdZ = Math.cos(gm.yaw);
         const rightX = Math.cos(gm.yaw);
         const rightZ = -Math.sin(gm.yaw);
 
-        const segCount = gm.segments.length;
+        const segCount = gm.segmentRigs.length;
         for (let s = 0; s < segCount; s++) {
-          const seg = gm.segments[s];
-          seg.visible = ease > 0.35;
+          const rig = gm.segmentRigs[s];
+          const segReveal = Math.max(0, Math.min(1, (ease - 0.18 - (s / segCount) * 0.16) / 0.58));
+          rig.group.visible = segReveal > 0.02;
           const u = s / (segCount - 1) - 0.5;
           const distAlong = u * gm.length;
           const sx = gm.x + fwdX * distAlong;
           const sz = gm.z + fwdZ * distAlong;
-          const sy = gm.y + 1.25;
-          seg.position.set(sx, sy, sz);
-          const pop = Math.max(0.05, (ease - 0.35) / 0.65);
-          const taper = 0.65 + Math.sin((s / (segCount - 1)) * Math.PI) * 0.52;
-          seg.scale.set(2.4 * taper * pop, 2.0 * taper * pop, 1.95 * taper * pop);
+          const sy = gm.y + rig.baseRadiusY * 0.8 * Math.max(0.25, segReveal);
+          rig.group.position.set(sx, sy, sz);
+          rig.group.rotation.set(0, gm.yaw, 0);
+          const pop = 0.08 + segReveal * 0.92;
+          rig.group.scale.setScalar(pop);
+          gm.segWorldPositions[s].set(sx, sy, sz);
         }
 
+        // Staggered magnetic levitation of all 56~70 building ruin chunks onto carapace sockets
         for (const ch of gm.chunks) {
-          const u = ch.segIndex / (segCount - 1) - 0.5;
-          const distAlong = u * gm.length;
-          const tx = gm.x + fwdX * distAlong + rightX * ch.localOffset.x;
-          const ty = gm.y + ch.localOffset.y + Math.sin(ease * Math.PI) * 3.0;
-          const tz = gm.z + fwdZ * distAlong + rightZ * ch.localOffset.x;
+          const localT = Math.max(0, Math.min(1, (t - ch.assembleDelay) / Math.max(0.25, 1 - ch.assembleDelay)));
+          const localEase = localT * localT * (3 - 2 * localT);
+          const sp = gm.segWorldPositions[ch.segIndex];
+          const tx = sp.x + rightX * ch.localOffset.x + fwdX * ch.localOffset.z;
+          const ty = sp.y + ch.localOffset.y + Math.sin(localEase * Math.PI) * (4.5 + gm.radius * 0.55);
+          const tz = sp.z + rightZ * ch.localOffset.x + fwdZ * ch.localOffset.z;
+
           ch.mesh.position.set(
-            ch.startAssemblePos.x + (tx - ch.startAssemblePos.x) * ease,
-            ch.startAssemblePos.y + (ty - ch.startAssemblePos.y) * ease,
-            ch.startAssemblePos.z + (tz - ch.startAssemblePos.z) * ease
+            ch.startAssemblePos.x + (tx - ch.startAssemblePos.x) * localEase,
+            ch.startAssemblePos.y + (ty - ch.startAssemblePos.y) * localEase,
+            ch.startAssemblePos.z + (tz - ch.startAssemblePos.z) * localEase
           );
-          ch.mesh.rotation.x *= 1 - ease * 0.1;
-          ch.mesh.rotation.y = gm.yaw;
+          const targetYaw = gm.yaw + ch.targetLocalRot.y;
+          ch.mesh.rotation.set(
+            ch.startAssembleRot.x + (ch.targetLocalRot.x - ch.startAssembleRot.x) * localEase,
+            ch.startAssembleRot.y + (targetYaw - ch.startAssembleRot.y) * localEase,
+            ch.startAssembleRot.z + (ch.targetLocalRot.z - ch.startAssembleRot.z) * localEase
+          );
+        }
+
+        // Emerge the Kaiju head near completion
+        if (ease > 0.72) {
+          const hIdx = segCount - 1;
+          const hp = gm.segWorldPositions[hIdx];
+          const headScale = Math.min(1, (ease - 0.72) / 0.28);
+          gm.headGroup.visible = true;
+          gm.headGroup.position.set(
+            hp.x + fwdX * gm.segmentRigs[hIdx].baseRadiusZ * 0.55,
+            hp.y,
+            hp.z + fwdZ * gm.segmentRigs[hIdx].baseRadiusZ * 0.55
+          );
+          gm.headGroup.rotation.set(0, gm.yaw, 0);
+          gm.headGroup.scale.setScalar(0.15 + headScale * 0.85);
         }
 
         if (t >= 1) {
           gm.phase = 'crawling';
           gm.phaseTimer = 0;
           gm.headGroup.visible = true;
+          gm.headGroup.scale.setScalar(1);
+          for (const rig of gm.segmentRigs) {
+            rig.group.visible = true;
+            rig.group.scale.setScalar(1);
+          }
+          this.particles.emitWallDust(new THREE.Vector3(gm.x, gm.y + 2.0, gm.z), 30, 3.4);
           fb.giantMaggotsAssembled++;
         }
       } else {
-        // CRAWLING: agonizingly, comically, majestically SLOW! (~0.52 m/s)
+        // CRAWLING: Heavy Kaiju peristaltic locomotion across the city!
         const dx = playerPos.x - gm.x;
         const dz = playerPos.z - gm.z;
         const distP = Math.hypot(dx, dz);
-        if (distP > 8.0) {
+        if (distP > gm.radius + 7.5) {
           const targetYaw = Math.atan2(dx, dz);
           let diff = targetYaw - gm.yaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          gm.yaw += diff * Math.min(1, dt * 0.25); // glacially slow turn!
+          gm.yaw += diff * Math.min(1, dt * 0.19); // Heavy, colossal turning radius
         }
 
         const fwdX = Math.sin(gm.yaw);
@@ -955,89 +957,221 @@ export class ChaosSystem {
         const rightX = Math.cos(gm.yaw);
         const rightZ = -Math.sin(gm.yaw);
 
-        // Peristaltic inching pulse
-        const inchPulse = 0.65 + 0.55 * Math.max(0, Math.sin(gm.wigglePhase));
+        // Peristaltic inching surge
+        const inchPulse = 0.55 + 0.75 * Math.max(0, Math.sin(gm.wigglePhase));
         gm.x += fwdX * gm.speed * inchPulse * dt;
         gm.z += fwdZ * gm.speed * inchPulse * dt;
         const B = CITY_GRID.PLAYABLE_BOUNDS;
-        gm.x = Math.max(B.minX + 6, Math.min(B.maxX - 6, gm.x));
-        gm.z = Math.max(B.minZ + 6, Math.min(B.maxZ - 6, gm.z));
+        const margin = Math.min(22, gm.length * 0.45);
+        gm.x = Math.max(B.minX + margin, Math.min(B.maxX - margin, gm.x));
+        gm.z = Math.max(B.minZ + margin, Math.min(B.maxZ - margin, gm.z));
         gm.y = world.getGroundHeight(gm.x, gm.z, gm.y);
 
-        // Position undulating concrete+flesh body segments
-        const segCount = gm.segments.length;
-        const segPosX: number[] = [];
-        const segPosY: number[] = [];
-        const segPosZ: number[] = [];
+        const segCount = gm.segmentRigs.length;
+        const segYaws: number[] = new Array(segCount);
+        const segRolls: number[] = new Array(segCount);
 
         for (let s = 0; s < segCount; s++) {
+          const rig = gm.segmentRigs[s];
           const u = s / (segCount - 1) - 0.5;
-          const wave = Math.sin(gm.wigglePhase * 1.4 - s * 0.68);
-          const hump = Math.max(0, Math.sin(gm.wigglePhase - s * 0.55)) * 0.55;
-          const distAlong = u * gm.length;
-          const lat = wave * 0.72;
+          // Peristaltic contraction wave traveling tail -> head
+          const periWave = Math.sin(gm.wigglePhase * 1.35 - s * 0.52);
+          const periPulse = Math.max(0, periWave);
+          const latWave = Math.sin(gm.wigglePhase * 0.82 - s * 0.44);
+
+          // Axial bunching & vertical hump during peristaltic contraction
+          const axialShift = Math.cos(gm.wigglePhase * 1.35 - s * 0.52) * (gm.length / segCount) * 0.16;
+          const distAlong = u * gm.length + axialShift;
+          const lat = latWave * gm.radius * 0.24;
+          const hump = periPulse * rig.baseRadiusY * 0.22;
+
           const sx = gm.x + fwdX * distAlong + rightX * lat;
-          const sy = gm.y + 1.2 + hump;
           const sz = gm.z + fwdZ * distAlong + rightZ * lat;
-          segPosX.push(sx);
-          segPosY.push(sy);
-          segPosZ.push(sz);
-          gm.segments[s].position.set(sx, sy, sz);
-          gm.segments[s].rotation.y = gm.yaw + wave * 0.2;
+          const segGround = world.getGroundHeight(sx, sz, gm.y);
+          const sy = segGround + rig.baseRadiusY * 0.8 + hump;
+
+          const segYaw = gm.yaw + latWave * 0.14;
+          const segRoll = latWave * 0.08;
+          segYaws[s] = segYaw;
+          segRolls[s] = segRoll;
+
+          gm.segWorldPositions[s].set(sx, sy, sz);
+          rig.group.position.set(sx, sy, sz);
+          rig.group.rotation.set(0, segYaw, segRoll);
+
+          // Radial bulge & axial squeeze on body segment
+          const radialMult = 1.0 + periWave * 0.095;
+          const axialMult = 1.0 - periWave * 0.08;
+          rig.group.scale.set(radialMult, 1.0 + periPulse * 0.08, axialMult);
+
+          // Animate ventral stubby prolegs / rubble-crushing pads
+          if (rig.leftLeg && rig.rightLeg) {
+            const stepL = Math.sin(gm.wigglePhase * 1.35 - s * 0.52);
+            const stepR = Math.sin(gm.wigglePhase * 1.35 - s * 0.52 + 0.55);
+            rig.leftLeg.rotation.x = stepL * 0.32;
+            rig.rightLeg.rotation.x = stepR * 0.32;
+          }
         }
 
-        // Attach rubble architectural armor blocks riding on their segments!
+        // Heavy ground-crushing dust plumes beneath the crawling Kaiju belly
+        gm.dustTick -= dt;
+        if (gm.dustTick <= 0) {
+          gm.dustTick = 0.17;
+          const pickA = Math.floor(Math.random() * segCount);
+          const pickB = (pickA + Math.floor(segCount * 0.5)) % segCount;
+          for (const idx of [pickA, pickB]) {
+            const sp = gm.segWorldPositions[idx];
+            const sr = gm.segRadii[idx];
+            const side = Math.random() > 0.5 ? 1 : -1;
+            this.particles.emitWallDust(
+              new THREE.Vector3(sp.x + rightX * side * sr * 0.65, gm.y + 0.35, sp.z + rightZ * side * sr * 0.65),
+              5,
+              2.2
+            );
+          }
+        }
+
+        // Lock all 56~70 architectural ruin armor pieces onto their flexing segments
         for (const ch of gm.chunks) {
           const s = ch.segIndex;
+          const sp = gm.segWorldPositions[s];
+          const syaw = segYaws[s];
+          const sFwdX = Math.sin(syaw);
+          const sFwdZ = Math.cos(syaw);
+          const sRightX = Math.cos(syaw);
+          const sRightZ = -Math.sin(syaw);
+
           ch.mesh.position.set(
-            segPosX[s] + rightX * ch.localOffset.x,
-            segPosY[s] + (ch.localOffset.y - 1.1),
-            segPosZ[s] + rightZ * ch.localOffset.x
+            sp.x + sRightX * ch.localOffset.x + sFwdX * ch.localOffset.z,
+            sp.y + ch.localOffset.y,
+            sp.z + sRightZ * ch.localOffset.x + sFwdZ * ch.localOffset.z
           );
-          ch.mesh.rotation.set(0, gm.yaw, Math.sin(gm.wigglePhase + s) * 0.14);
+          ch.mesh.rotation.set(
+            ch.targetLocalRot.x + Math.sin(gm.wigglePhase * 1.35 - s * 0.52) * 0.06,
+            syaw + ch.targetLocalRot.y,
+            ch.targetLocalRot.z + segRolls[s]
+          );
         }
 
-        // Head at front-most segment (segCount - 1)
+        // Position & animate the realistic Kaiju mandible head at front-most segment
         const hIdx = segCount - 1;
-        gm.headGroup.position.set(segPosX[hIdx], segPosY[hIdx], segPosZ[hIdx]);
-        gm.headGroup.rotation.y = gm.yaw;
+        const hp = gm.segWorldPositions[hIdx];
+        const hYaw = segYaws[hIdx];
+        const hFwdX = Math.sin(hYaw);
+        const hFwdZ = Math.cos(hYaw);
+        const headOffsetFwd = gm.segmentRigs[hIdx].baseRadiusZ * 0.58;
+        gm.headGroup.position.set(hp.x + hFwdX * headOffsetFwd, hp.y - 0.15, hp.z + hFwdZ * headOffsetFwd);
+        gm.headGroup.rotation.set(Math.sin(gm.wigglePhase * 1.1) * 0.06, hYaw, segRolls[hIdx] * 0.8);
 
-        // Visual roasting sear glow when hit by fire!
-        if (gm.cookProgress > 0.01) {
-          const c = Math.min(1, gm.cookProgress);
-          for (const fm of gm.fleshMats) {
-            fm.color.setRGB(0.91 - c * 0.14, 0.85 - c * 0.52, 0.71 - c * 0.58);
-            fm.emissive.setRGB(0.85 * c, 0.28 * c, 0.04 * c);
-            fm.emissiveIntensity = 0.25 + c * 1.6;
-          }
-          for (const sm of gm.shellMats) {
-            sm.emissive.setRGB(0.75 * c, 0.22 * c, 0.02 * c);
-            sm.emissiveIntensity = c * 0.95;
+        // Rhythmic asymmetric mandible chomping & scraping
+        const chompPhase = gm.wigglePhase * 2.35;
+        for (const m of gm.mandibles) {
+          const swing = Math.sin(chompPhase + m.phaseOffset) * m.swingAmp * m.sign;
+          if (m.axis === 'y') {
+            m.pivot.rotation.y = m.baseRotY + swing;
+            m.pivot.rotation.x = m.baseRotX + Math.cos(chompPhase + m.phaseOffset) * 0.08;
+          } else {
+            m.pivot.rotation.x = m.baseRotX + swing;
+            m.pivot.rotation.y = m.baseRotY + Math.cos(chompPhase + m.phaseOffset) * 0.07;
           }
         }
-
-        // Fully Roasted -> TRANSFORM INTO COLOSSAL GIANT MEAT (大肉)!
-        if (gm.cookProgress >= 1.0) {
-          gm.alive = false;
-          this.root.remove(gm.group);
-          this.giantMaggots.splice(i, 1);
-
-          this.spawnMeat(gm.x, gm.y + 1.8, gm.z, 'giant', false, [0, 7.5, 0]);
-          for (let k = 0; k < 3; k++) {
-            const a = (k / 3) * Math.PI * 2;
-            this.spawnMeat(gm.x + Math.cos(a) * 1.5, gm.y + 1.2, gm.z + Math.sin(a) * 1.5, 'regular', false, [
-              Math.cos(a) * 3.5,
-              5.5,
-              Math.sin(a) * 3.5,
-            ]);
-          }
-          this.particles.emitWhiteSmoke(new THREE.Vector3(gm.x, gm.y + 2.5, gm.z), 26, 2.5, 2.4);
-          this.particles.emitSacredBurst(new THREE.Vector3(gm.x, gm.y + 2.2, gm.z), 42);
-          this.audio.playCookDone();
-          this.audio.playSacredAscension();
-          fb.giantMaggotsCooked++;
-          fb.cookedGiantPositions.push(new THREE.Vector3(gm.x, gm.y, gm.z));
+        // Dangling elevator steel cables sway with movement
+        for (const cab of gm.danglingCables) {
+          cab.pivot.rotation.z = Math.sin(gm.wigglePhase * 1.9 + cab.phaseOffset) * cab.swayAmp;
+          cab.pivot.rotation.x = Math.cos(gm.wigglePhase * 1.5 + cab.phaseOffset) * cab.swayAmp * 0.6;
         }
+      }
+
+      // Progressive Realistic Roasting Visuals (active across assembling & crawling whenever heated)
+      if (gm.cookProgress > 0.01) {
+        const c = Math.min(1, gm.cookProgress);
+        const ember = Math.max(0, (c - 0.42) / 0.58);
+
+        for (let fi = 0; fi < gm.fleshMats.length; fi++) {
+          const fm = gm.fleshMats[fi];
+          const baseCol = gm.baseFleshColors[fi];
+          // Caramelize & char flesh from pale bone-ochre -> rich seared brown -> crispy charred mahogany
+          this.tmpRoastColor.copy(baseCol).lerp(this.tmpCharColor, Math.pow(c, 0.85) * 0.88);
+          fm.color.copy(this.tmpRoastColor);
+          // Rendered grease sheen as it cooks
+          fm.roughness = Math.max(0.24, 0.68 - c * 0.42);
+          // Restrained hot ember glow only in deep roast phase (no neon cartoon glow!)
+          fm.emissive.setRGB(0.55 * ember, 0.15 * ember, 0.02 * ember);
+          fm.emissiveIntensity = ember * 0.62;
+        }
+
+        for (let si = 0; si < gm.shellMats.length; si++) {
+          const sm = gm.shellMats[si];
+          const baseCol = gm.baseShellColors[si];
+          // Concrete & steel blacken with soot + develop hot reddish glow near cook completion
+          this.tmpRoastColor.copy(baseCol).lerp(this.tmpSootColor, c * 0.78);
+          sm.color.copy(this.tmpRoastColor);
+          sm.emissive.setRGB(0.62 * ember, 0.14 * ember, 0.015 * ember);
+          sm.emissiveIntensity = ember * 0.68;
+        }
+
+        // Multi-segment billowing white smoke & sizzling embers across the 30m+ body
+        gm.charSparkTick -= dt;
+        if (gm.charSparkTick <= 0) {
+          gm.charSparkTick = Math.max(0.08, 0.28 - c * 0.18);
+          const emitCount = c > 0.55 ? 3 : 2;
+          const segCount = gm.segWorldPositions.length;
+          for (let e = 0; e < emitCount; e++) {
+            const sIdx = Math.floor(Math.random() * segCount);
+            const sp = gm.segWorldPositions[sIdx];
+            const sr = gm.segRadii[sIdx];
+            this.particles.emitWhiteSmoke(
+              new THREE.Vector3(sp.x, sp.y + sr * 0.65, sp.z),
+              4 + Math.floor(c * 5),
+              sr * 0.7,
+              2.1 + c * 1.1
+            );
+            if (c > 0.35) {
+              this.particles.emitSparks(
+                new THREE.Vector3(sp.x, sp.y + sr * 0.35, sp.z),
+                4 + Math.floor(c * 6),
+                0xff8c1a
+              );
+            }
+          }
+        }
+      }
+
+      // Fully Roasted -> EXPLODE INTO COLOSSAL SAVORY ROASTED GIANT MEAT (超巨型烤巨蛆肉)!
+      if (gm.cookProgress >= 1.0 && gm.phase !== 'shatter') {
+        gm.alive = false;
+        this.root.remove(gm.group);
+        this.giantMaggots.splice(i, 1);
+
+        // Colossal centerpiece giant roasted meat
+        this.spawnMeat(gm.x, gm.y + 2.8, gm.z, 'giant', true, [0, 8.8, 0]);
+
+        // Scatter 4 savory regular seared meat chunks along the giant carcass spine
+        const segCount = gm.segWorldPositions.length;
+        const dropIndices = [
+          Math.floor(segCount * 0.2),
+          Math.floor(segCount * 0.42),
+          Math.floor(segCount * 0.62),
+          Math.floor(segCount * 0.82),
+        ];
+        for (let k = 0; k < dropIndices.length; k++) {
+          const sp = gm.segWorldPositions[dropIndices[k]] ?? new THREE.Vector3(gm.x, gm.y + 1.5, gm.z);
+          const a = (k / dropIndices.length) * Math.PI * 2 + Math.random() * 0.5;
+          this.spawnMeat(sp.x, sp.y + 1.2, sp.z, 'regular', true, [
+            Math.cos(a) * 4.5,
+            6.2 + Math.random() * 2.0,
+            Math.sin(a) * 4.5,
+          ]);
+          this.particles.emitWhiteSmoke(new THREE.Vector3(sp.x, sp.y + 2.2, sp.z), 16, 2.8, 2.8);
+          this.particles.emitSparks(new THREE.Vector3(sp.x, sp.y + 1.8, sp.z), 14, 0xff9f1c);
+        }
+
+        this.particles.emitWhiteSmoke(new THREE.Vector3(gm.x, gm.y + 4.0, gm.z), 32, 4.2, 3.2);
+        this.particles.emitSacredBurst(new THREE.Vector3(gm.x, gm.y + 3.5, gm.z), 48);
+        this.audio.playCookDone();
+        this.audio.playSacredAscension();
+        fb.giantMaggotsCooked++;
+        fb.cookedGiantPositions.push(new THREE.Vector3(gm.x, gm.y, gm.z));
       }
     }
 

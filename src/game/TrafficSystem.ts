@@ -1,10 +1,15 @@
 import * as THREE from 'three';
 import type { LoadedAssets } from './AssetLoader';
 import type { AudioSynth } from './AudioSynth';
-import type { ChaosSystem, MaggotMeat } from './ChaosSystem';
+import type { ChaosSystem } from './ChaosSystem';
 import type { BuiltCityWorld, DestructibleBuilding } from './CityWorld';
 import { CITY_GRID, type DayConfig } from './config';
 import type { ParticleSystem } from './ParticleSystem';
+import {
+  applyTransformerMorph,
+  buildTransformerRig,
+  type TransformerRig,
+} from './TransformerBuilder';
 
 export type VehicleKind = 'sedan' | 'taxi' | 'suv' | 'bus' | 'van';
 export type AgentMode =
@@ -15,17 +20,7 @@ export type AgentMode =
   | 'fleeing_car'
   | 'wrecked';
 
-interface TransformerRig {
-  root: THREE.Group;
-  torso: THREE.Group;
-  armL: THREE.Group;
-  armR: THREE.Group;
-  legL: THREE.Group;
-  legR: THREE.Group;
-  nozzleTip: THREE.Object3D;
-  hasFlamethrower: boolean;
-  height: number;
-}
+export type { TransformerRig };
 
 export interface TrafficVehicle {
   id: number;
@@ -34,6 +29,8 @@ export interface TrafficVehicle {
   paintHex: number;
   mode: AgentMode;
   modeTimer: number;
+  morphT: number;
+  morphSparkStage: number;
   root: THREE.Group;
   carMesh: THREE.Group;
   bot: TransformerRig;
@@ -93,14 +90,15 @@ const VEHICLE_SPECS: Record<
   VehicleKind,
   { halfLen: number; halfWid: number; speed: number; botScale: number; label: string; defaultColor: number }
 > = {
-  sedan: { halfLen: 2.32, halfWid: 0.96, speed: 29.0, botScale: 1.0, label: '轿车', defaultColor: 0x3b6998 },
-  taxi: { halfLen: 2.32, halfWid: 0.96, speed: 34.0, botScale: 1.02, label: '出租车', defaultColor: 0xeab308 },
-  suv: { halfLen: 2.38, halfWid: 1.04, speed: 27.5, botScale: 1.15, label: '越野车', defaultColor: 0x334155 },
-  van: { halfLen: 2.82, halfWid: 1.08, speed: 25.0, botScale: 1.25, label: '面包车', defaultColor: 0xe2e8f0 },
-  bus: { halfLen: 4.75, halfWid: 1.28, speed: 23.0, botScale: 1.65, label: '公交车', defaultColor: 0x1d6f54 },
+  sedan: { halfLen: 2.32, halfWid: 0.96, speed: 29.0, botScale: 1.0, label: '轿车', defaultColor: 0x3a5570 },
+  taxi: { halfLen: 2.32, halfWid: 0.96, speed: 34.0, botScale: 1.02, label: '出租车', defaultColor: 0xcfa01c },
+  suv: { halfLen: 2.38, halfWid: 1.04, speed: 27.5, botScale: 1.15, label: '越野车', defaultColor: 0x34404d },
+  van: { halfLen: 2.82, halfWid: 1.08, speed: 25.0, botScale: 1.25, label: '面包车', defaultColor: 0xcfd5dc },
+  bus: { halfLen: 4.75, halfWid: 1.28, speed: 23.0, botScale: 1.65, label: '公交车', defaultColor: 0x225c47 },
 };
 
-const SEDAN_PALETTE = [0xd8dde4, 0x2c3645, 0xb91c1c, 0x2563eb, 0xd97706, 0x0f766e];
+// Realistic low-saturation automotive factory paint palette
+const SEDAN_PALETTE = [0xc8ced6, 0x2c3440, 0x8f2424, 0x2b4c7e, 0xa65d28, 0x245955];
 
 export class TrafficSystem {
   private group = new THREE.Group();
@@ -110,199 +108,11 @@ export class TrafficSystem {
   private vehicles: TrafficVehicle[] = [];
   private speedScale = 1.0;
 
-  // Shared Transformer building-block geometries & materials
-  private geoBox = new THREE.BoxGeometry(1, 1, 1);
-  private geoCyl = new THREE.CylinderGeometry(0.5, 0.5, 1, 10);
-  private matDarkSteel = new THREE.MeshStandardMaterial({ color: 0x22262e, metalness: 0.78, roughness: 0.34 });
-  private matSilver = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.85, roughness: 0.24 });
-  private matTire = new THREE.MeshStandardMaterial({ color: 0x16181d, roughness: 0.9 });
-  private matVisorAngry = new THREE.MeshBasicMaterial({ color: 0xff2a2a });
-  private matNozzleGlow = new THREE.MeshBasicMaterial({ color: 0xff8c00 });
-  private matGlassChest = new THREE.MeshStandardMaterial({
-    color: 0x38bdf8,
-    metalness: 0.6,
-    roughness: 0.15,
-    emissive: 0x0c4a6e,
-    emissiveIntensity: 0.45,
-  });
-
   constructor(scene: THREE.Scene, assets: LoadedAssets, audio: AudioSynth, particles: ParticleSystem) {
     this.assets = assets;
     this.audio = audio;
     this.particles = particles;
     scene.add(this.group);
-  }
-
-  /** Build an articulated, unmistakable bipedal Transformer Mech matching its source vehicle! */
-  private createTransformerRig(paintHex: number, scale: number, hasFlamethrower: boolean): TransformerRig {
-    const root = new THREE.Group();
-    const paintMat = new THREE.MeshStandardMaterial({
-      color: paintHex,
-      metalness: 0.52,
-      roughness: 0.34,
-    });
-
-    const torso = new THREE.Group();
-    torso.position.set(0, 2.05 * scale, 0);
-    root.add(torso);
-
-    // Broad armored car-hood chest + glowing windshield plate
-    const chest = new THREE.Mesh(this.geoBox, paintMat);
-    chest.scale.set(1.55 * scale, 1.25 * scale, 0.95 * scale);
-    chest.castShadow = true;
-    torso.add(chest);
-
-    const windshield = new THREE.Mesh(this.geoBox, this.matGlassChest);
-    windshield.scale.set(1.22 * scale, 0.48 * scale, 0.14 * scale);
-    windshield.position.set(0, 0.22 * scale, 0.48 * scale);
-    torso.add(windshield);
-
-    // Front radiator grille abs
-    const grille = new THREE.Mesh(this.geoBox, this.matSilver);
-    grille.scale.set(0.88 * scale, 0.45 * scale, 0.16 * scale);
-    grille.position.set(0, -0.35 * scale, 0.47 * scale);
-    torso.add(grille);
-
-    // Car-roof wing backpack
-    const pack = new THREE.Mesh(this.geoBox, paintMat);
-    pack.scale.set(1.3 * scale, 0.95 * scale, 0.45 * scale);
-    pack.position.set(0, 0.15 * scale, -0.62 * scale);
-    torso.add(pack);
-
-    // Head with glowing red visor & antenna horns!
-    const head = new THREE.Mesh(this.geoBox, this.matDarkSteel);
-    head.scale.set(0.62 * scale, 0.62 * scale, 0.62 * scale);
-    head.position.set(0, 0.96 * scale, 0.05 * scale);
-    torso.add(head);
-
-    const helmet = new THREE.Mesh(this.geoBox, paintMat);
-    helmet.scale.set(0.68 * scale, 0.28 * scale, 0.68 * scale);
-    helmet.position.set(0, 1.18 * scale, 0.05 * scale);
-    torso.add(helmet);
-
-    const visor = new THREE.Mesh(this.geoBox, this.matVisorAngry);
-    visor.scale.set(0.52 * scale, 0.15 * scale, 0.12 * scale);
-    visor.position.set(0, 0.98 * scale, 0.36 * scale);
-    torso.add(visor);
-
-    for (const side of [-1, 1]) {
-      const horn = new THREE.Mesh(this.geoBox, this.matSilver);
-      horn.scale.set(0.1 * scale, 0.48 * scale, 0.1 * scale);
-      horn.position.set(side * 0.34 * scale, 1.32 * scale, 0.04 * scale);
-      horn.rotation.z = -side * 0.25;
-      torso.add(horn);
-    }
-
-    // Articulated Arms with Tire-Shoulder Pauldrons!
-    const makeArm = (side: -1 | 1, withFlame: boolean): { grp: THREE.Group; tip: THREE.Object3D } => {
-      const arm = new THREE.Group();
-      arm.position.set(side * 1.08 * scale, 0.42 * scale, 0);
-      torso.add(arm);
-
-      const shoulder = new THREE.Mesh(this.geoBox, paintMat);
-      shoulder.scale.set(0.58 * scale, 0.62 * scale, 0.64 * scale);
-      arm.add(shoulder);
-
-      const shoulderWheel = new THREE.Mesh(this.geoCyl, this.matTire);
-      shoulderWheel.rotation.z = Math.PI / 2;
-      shoulderWheel.scale.set(0.56 * scale, 0.24 * scale, 0.56 * scale);
-      shoulderWheel.position.set(side * 0.32 * scale, 0.1 * scale, 0);
-      arm.add(shoulderWheel);
-
-      const upper = new THREE.Mesh(this.geoBox, this.matDarkSteel);
-      upper.scale.set(0.38 * scale, 0.85 * scale, 0.38 * scale);
-      upper.position.set(0, -0.58 * scale, 0);
-      arm.add(upper);
-
-      const forearm = new THREE.Mesh(this.geoBox, paintMat);
-      forearm.scale.set(0.46 * scale, 0.88 * scale, 0.48 * scale);
-      forearm.position.set(0, -1.22 * scale, 0.16 * scale);
-      forearm.rotation.x = -0.32;
-      arm.add(forearm);
-
-      const fist = new THREE.Mesh(this.geoBox, this.matSilver);
-      fist.scale.set(0.42 * scale, 0.42 * scale, 0.42 * scale);
-      fist.position.set(0, -1.66 * scale, 0.32 * scale);
-      arm.add(fist);
-
-      const tip = new THREE.Object3D();
-      tip.position.set(0, -1.55 * scale, 1.28 * scale);
-
-      if (withFlame) {
-        // Chunky arm-mounted Flamethrower Cannon!
-        const barrel = new THREE.Mesh(this.geoCyl, this.matDarkSteel);
-        barrel.rotation.x = Math.PI / 2;
-        barrel.scale.set(0.28 * scale, 1.45 * scale, 0.28 * scale);
-        barrel.position.set(side * 0.16 * scale, -1.36 * scale, 0.72 * scale);
-        arm.add(barrel);
-
-        const tank = new THREE.Mesh(this.geoCyl, new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.4 }));
-        tank.scale.set(0.26 * scale, 0.65 * scale, 0.26 * scale);
-        tank.position.set(side * 0.36 * scale, -1.15 * scale, 0.35 * scale);
-        arm.add(tank);
-
-        const glow = new THREE.Mesh(this.geoCyl, this.matNozzleGlow);
-        glow.rotation.x = Math.PI / 2;
-        glow.scale.set(0.22 * scale, 0.2 * scale, 0.22 * scale);
-        glow.position.set(side * 0.16 * scale, -1.36 * scale, 1.44 * scale);
-        arm.add(glow);
-
-        tip.position.set(side * 0.16 * scale, -1.36 * scale, 1.56 * scale);
-      }
-
-      arm.add(tip);
-      return { grp: arm, tip };
-    };
-
-    const left = makeArm(-1, false);
-    const right = makeArm(1, hasFlamethrower);
-
-    // Articulated Legs with Calf Wheels!
-    const makeLeg = (side: -1 | 1): THREE.Group => {
-      const leg = new THREE.Group();
-      leg.position.set(side * 0.46 * scale, 1.42 * scale, 0);
-      root.add(leg);
-
-      const thigh = new THREE.Mesh(this.geoBox, this.matDarkSteel);
-      thigh.scale.set(0.44 * scale, 0.78 * scale, 0.46 * scale);
-      thigh.position.set(0, -0.38 * scale, 0);
-      leg.add(thigh);
-
-      const shin = new THREE.Mesh(this.geoBox, paintMat);
-      shin.scale.set(0.52 * scale, 0.88 * scale, 0.56 * scale);
-      shin.position.set(0, -1.04 * scale, 0.04 * scale);
-      shin.castShadow = true;
-      leg.add(shin);
-
-      const calfWheel = new THREE.Mesh(this.geoCyl, this.matTire);
-      calfWheel.rotation.z = Math.PI / 2;
-      calfWheel.scale.set(0.54 * scale, 0.24 * scale, 0.54 * scale);
-      calfWheel.position.set(side * 0.3 * scale, -0.95 * scale, -0.1 * scale);
-      leg.add(calfWheel);
-
-      const foot = new THREE.Mesh(this.geoBox, this.matDarkSteel);
-      foot.scale.set(0.56 * scale, 0.24 * scale, 0.88 * scale);
-      foot.position.set(0, -1.36 * scale, 0.18 * scale);
-      leg.add(foot);
-
-      return leg;
-    };
-
-    const legL = makeLeg(-1);
-    const legR = makeLeg(1);
-
-    root.visible = false;
-    return {
-      root,
-      torso,
-      armL: left.grp,
-      armR: right.grp,
-      legL,
-      legR,
-      nozzleTip: right.tip,
-      hasFlamethrower,
-      height: 3.6 * scale,
-    };
   }
 
   public initForDay(dayCfg: DayConfig): void {
@@ -335,8 +145,9 @@ export class TrafficSystem {
       const root = new THREE.Group();
       root.add(carMesh);
 
-      const hasFlame = i % 5 !== 0; // ~80% of bots carry flamethrowers for GLORIOUS chain-explosion chaos!
-      const bot = this.createTransformerRig(paintHex, sp.botScale, hasFlame);
+      const hasFlame = i % 5 !== 0; // ~80% of bots carry flamethrowers for chain-explosion chaos
+      const bot = buildTransformerRig(paintHex, sp.botScale, hasFlame, kind);
+      applyTransformerMorph(bot, 0);
       root.add(bot.root);
       this.group.add(root);
 
@@ -352,6 +163,8 @@ export class TrafficSystem {
         paintHex,
         mode: 'car',
         modeTimer: 0,
+        morphT: 0,
+        morphSparkStage: 0,
         root,
         carMesh,
         bot,
@@ -382,24 +195,42 @@ export class TrafficSystem {
     }
   }
 
+  /** Dynamically pick a spawn position along any N×N CITY_GRID road network within PLAYABLE_BOUNDS */
   private pickFreeSpawnPos(seed: number): { x: number; z: number } {
-    // Spawn on avenues or open areas away from Home & Mall interiors
     const roadXs = CITY_GRID.ROAD_XS;
     const roadZs = CITY_GRID.ROAD_ZS;
-    for (let attempt = 0; attempt < 10; attempt++) {
+    const B = CITY_GRID.PLAYABLE_BOUNDS;
+    const margin = 14;
+    const minX = B.minX + margin;
+    const maxX = B.maxX - margin;
+    const minZ = B.minZ + margin;
+    const maxZ = B.maxZ - margin;
+    const spanX = Math.max(20, maxX - minX);
+    const spanZ = Math.max(20, maxZ - minZ);
+    const laneJitter = CITY_GRID.ROAD_HALF_W * 1.15;
+
+    for (let attempt = 0; attempt < 16; attempt++) {
       let x: number;
       let z: number;
-      if ((seed + attempt) % 2 === 0) {
-        z = roadZs[(seed + attempt) % roadZs.length] + (Math.random() - 0.5) * 10;
-        x = -102 + Math.random() * 204;
+      if ((seed + attempt) % 2 === 0 && roadZs.length > 0) {
+        z = roadZs[(seed + attempt) % roadZs.length] + (Math.random() - 0.5) * laneJitter;
+        x = minX + Math.random() * spanX;
+      } else if (roadXs.length > 0) {
+        x = roadXs[(seed + attempt) % roadXs.length] + (Math.random() - 0.5) * laneJitter;
+        z = minZ + Math.random() * spanZ;
       } else {
-        x = roadXs[(seed + attempt) % roadXs.length] + (Math.random() - 0.5) * 10;
-        z = -182 + Math.random() * 208;
+        x = minX + Math.random() * spanX;
+        z = minZ + Math.random() * spanZ;
       }
-      if (this.isInsideSafeBuilding(x, z, 6.0)) continue;
+      x = Math.max(minX, Math.min(maxX, x));
+      z = Math.max(minZ, Math.min(maxZ, z));
+      if (this.isInsideSafeBuilding(x, z, 6.5)) continue;
       return { x, z };
     }
-    return { x: 0, z: 0 };
+    return {
+      x: (B.minX + B.maxX) * 0.5,
+      z: roadZs.length > 0 ? roadZs[0] : (B.minZ + B.maxZ) * 0.5,
+    };
   }
 
   private isInsideSafeBuilding(x: number, z: number, pad: number): boolean {
@@ -415,6 +246,10 @@ export class TrafficSystem {
       this.group.remove(this.group.children[0]);
     }
     this.vehicles.length = 0;
+  }
+
+  public reset(): void {
+    this.clear();
   }
 
   public getVehicles(): readonly TrafficVehicle[] {
@@ -557,10 +392,11 @@ export class TrafficSystem {
     const meats = allowChaos ? chaos.getMeats() : [];
     const hasMeat = meats.length > 0;
     const hasMegaMeat = meats.some((m) => m.kind === 'giant' || m.spiced);
-    const aggroRange = hasMegaMeat ? 250 : 95;
+    const B = CITY_GRID.PLAYABLE_BOUNDS;
+    const cityDiag = Math.hypot(B.maxX - B.minX, B.maxZ - B.minZ);
+    const aggroRange = hasMegaMeat ? Math.max(250, cityDiag) : 95;
     let activeBots = this.getActiveTransformerCount();
     const maxBots = 14;
-    const B = CITY_GRID.PLAYABLE_BOUNDS;
     const giantMaggots = chaos.getGiantMaggots();
 
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -572,7 +408,7 @@ export class TrafficSystem {
       if (v.stunTimer > 0) v.stunTimer = Math.max(0, v.stunTimer - dt);
       if (v.flameCooldown > 0) v.flameCooldown -= dt;
 
-      // 0. Wrecked -> Respawn fresh maniac driver at city perimeter!
+      // 0. Wrecked -> Respawn fresh maniac driver along the city grid!
       if (v.mode === 'wrecked') {
         v.respawnTimer -= dt;
         if (v.respawnTimer <= 0) {
@@ -584,10 +420,15 @@ export class TrafficSystem {
           v.targetYaw = v.yaw;
           v.speed = v.cruiseSpeed * 0.7;
           v.mode = 'car';
+          v.morphT = 0;
+          v.morphSparkStage = 0;
           v.carMesh.visible = true;
+          v.carMesh.position.set(0, 0, 0);
+          v.carMesh.rotation.set(0, 0, 0);
           v.carMesh.scale.setScalar(1);
           v.bot.root.visible = false;
           v.bot.root.scale.setScalar(1);
+          applyTransformerMorph(v.bot, 0);
           v.root.visible = true;
           v.root.position.set(v.x, v.y, v.z);
           v.root.rotation.set(0, v.yaw, 0);
@@ -601,35 +442,70 @@ export class TrafficSystem {
         if (nearest) {
           v.mode = 'transforming_to_bot';
           v.modeTimer = 0;
+          v.morphT = 0;
+          v.morphSparkStage = 0;
           activeBots++;
           fb.transformersActivated++;
           this.audio.playTransform(true);
-          this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.2, v.z), 14, 0x38bdf8);
+          this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.1, v.z), 14, 0xffb347);
         }
       } else if (!hasMeat && (v.mode === 'transformer' || v.mode === 'transforming_to_bot')) {
         v.mode = 'transforming_to_car';
         v.modeTimer = 0;
+        v.morphSparkStage = 0;
         v.flameTimer = 0;
         fb.transformersFled++;
         this.audio.playTransform(false);
-        this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.5, v.z), 12, 0xfef08a);
+        this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.5, v.z), 12, 0xffd27d);
       }
 
-      // 2. Handle Transformation Animations
+      // 2. Staged Mechanical Transformation Animations (Car <-> Mech via morphT)
       if (v.mode === 'transforming_to_bot') {
         v.modeTimer += dt;
-        const t = Math.min(1, v.modeTimer / 0.42);
-        v.carMesh.visible = t < 0.72;
-        v.carMesh.scale.set(1 - t * 0.6, 1 + t * 0.8, 1 - t * 0.6);
-        v.bot.root.visible = t > 0.2;
-        const bs = Math.max(0.08, (t - 0.2) / 0.8);
-        v.bot.root.scale.set(bs, bs, bs);
-        v.speed *= 0.85;
+        const duration = 0.62;
+        const t = Math.min(1, v.modeTimer / duration);
+        v.morphT = t;
+
+        // Car body lifts & collapses inward during stage 1 as endoskeleton & chassis unfold
+        v.carMesh.visible = t < 0.46;
+        if (v.carMesh.visible) {
+          const ct = t / 0.46;
+          v.carMesh.position.y = ct * 0.48 * v.bot.scale;
+          v.carMesh.rotation.x = -ct * 0.24;
+          v.carMesh.scale.set(1 - ct * 0.32, 1 + ct * 0.35, 1 - ct * 0.55);
+        }
+
+        // Articulated Transformer rig emerges early and unfolds mechanically stage-by-stage
+        v.bot.root.visible = t > 0.05;
+        const emergeScale = THREE.MathUtils.clamp((t - 0.05) / 0.22, 0.32, 1.0);
+        v.bot.root.scale.setScalar(emergeScale);
+        applyTransformerMorph(v.bot, t);
+
+        // Emit metallic lock-in sparks at key mechanical assembly beats
+        if (v.morphSparkStage === 0 && t >= 0.36) {
+          v.morphSparkStage = 1;
+          this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.4 * v.bot.scale, v.z), 10, 0xffa940);
+        } else if (v.morphSparkStage === 1 && t >= 0.74) {
+          v.morphSparkStage = 2;
+          this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 2.3 * v.bot.scale, v.z), 12, 0xffd27d);
+        }
+
+        // Smooth deceleration while transforming
+        v.speed *= Math.max(0, 1 - dt * 5.5);
+        v.x = Math.max(B.minX + 2, Math.min(B.maxX - 2, v.x + Math.sin(v.yaw) * v.speed * dt));
+        v.z = Math.max(B.minZ + 2, Math.min(B.maxZ - 2, v.z + Math.cos(v.yaw) * v.speed * dt));
+        v.root.position.set(v.x, v.y, v.z);
+
         if (t >= 1) {
           v.mode = 'transformer';
+          v.morphT = 1;
           v.carMesh.visible = false;
+          v.carMesh.position.set(0, 0, 0);
+          v.carMesh.rotation.set(0, 0, 0);
+          v.carMesh.scale.setScalar(1);
           v.bot.root.visible = true;
           v.bot.root.scale.setScalar(1);
+          applyTransformerMorph(v.bot, 1);
           v.speed = 0;
         }
         continue;
@@ -637,18 +513,43 @@ export class TrafficSystem {
 
       if (v.mode === 'transforming_to_car') {
         v.modeTimer += dt;
-        const t = Math.min(1, v.modeTimer / 0.34);
-        v.bot.root.visible = t < 0.72;
-        const bs = Math.max(0.05, 1 - t);
-        v.bot.root.scale.set(bs, bs, bs);
-        v.carMesh.visible = t > 0.25;
-        const cs = Math.max(0.1, (t - 0.25) / 0.75);
-        v.carMesh.scale.set(cs, cs, cs);
+        const duration = 0.48;
+        const t = Math.min(1, v.modeTimer / duration);
+        const revMorph = Math.max(0, 1 - t);
+        v.morphT = revMorph;
+
+        // Fold head, arms, door wings & legs back into compact chassis
+        v.bot.root.visible = t < 0.86;
+        if (v.bot.root.visible) {
+          const shrinkScale = t > 0.65 ? THREE.MathUtils.lerp(1, 0.35, (t - 0.65) / 0.21) : 1;
+          v.bot.root.scale.setScalar(shrinkScale);
+          applyTransformerMorph(v.bot, revMorph);
+        }
+
+        // Car shell re-locks around folded chassis in final half
+        v.carMesh.visible = t > 0.46;
+        if (v.carMesh.visible) {
+          const ct = (t - 0.46) / 0.54;
+          v.carMesh.position.y = (1 - ct) * 0.42 * v.bot.scale;
+          v.carMesh.rotation.x = -(1 - ct) * 0.2;
+          v.carMesh.scale.set(0.7 + ct * 0.3, 1.28 - ct * 0.28, 0.52 + ct * 0.48);
+        }
+
+        if (v.morphSparkStage === 0 && t >= 0.52) {
+          v.morphSparkStage = 1;
+          this.particles.emitSparks(new THREE.Vector3(v.x, v.y + 1.2 * v.bot.scale, v.z), 10, 0xffb347);
+        }
+
         if (t >= 1) {
           v.mode = 'fleeing_car';
-          v.modeTimer = 4.5; // 4.5 seconds of FIRE-SPEED TURBO ESCAPE!
+          v.modeTimer = 4.5; // 4.5 seconds of turbo escape
+          v.morphT = 0;
           v.bot.root.visible = false;
+          v.bot.root.scale.setScalar(1);
+          applyTransformerMorph(v.bot, 0);
           v.carMesh.visible = true;
+          v.carMesh.position.set(0, 0, 0);
+          v.carMesh.rotation.set(0, 0, 0);
           v.carMesh.scale.setScalar(1);
           // Point radially AWAY from player for glorious "火速逃离"!
           const awayYaw = Math.atan2(v.x - playerPos.x, v.z - playerPos.z) + (Math.random() - 0.5) * 0.5;
@@ -668,7 +569,7 @@ export class TrafficSystem {
           continue;
         }
 
-        const meat = chaos.findNearestMeat(v.x, v.z, 280);
+        const meat = chaos.findNearestMeat(v.x, v.z, Math.max(280, cityDiag));
         if (!meat) continue;
 
         const distMeat = Math.hypot(meat.x - v.x, meat.z - v.z);
@@ -725,14 +626,38 @@ export class TrafficSystem {
         v.root.position.set(v.x, v.y, v.z);
         v.root.rotation.set(0, v.yaw, 0);
 
-        // Heavy stomping mech walk + punching animation!
-        v.walkPhase += dt * (v.stunTimer > 0 ? 2 : 9.5);
-        const legSwing = Math.sin(v.walkPhase) * 0.65;
+        // Heavy stomping articulated mech walk + knee bend + wing vibration + punching!
+        v.walkPhase += dt * (v.stunTimer > 0 ? 2 : 9.2);
+        const s = v.bot.scale;
+        const legSwing = Math.sin(v.walkPhase) * 0.62;
+        const bounce = Math.abs(Math.sin(v.walkPhase));
+
         v.bot.legL.rotation.x = legSwing;
         v.bot.legR.rotation.x = -legSwing;
-        v.bot.torso.position.y = (2.05 + Math.abs(Math.sin(v.walkPhase)) * 0.14) * VEHICLE_SPECS[v.kind].botScale;
-        v.bot.armL.rotation.x = -legSwing * 0.7 - v.punchAnim * 1.4;
-        v.bot.armR.rotation.x = v.flameTimer > 0 ? -1.45 : legSwing * 0.7 - v.punchAnim * 1.6;
+        v.bot.shinL.rotation.x = Math.max(0, -legSwing * 0.68);
+        v.bot.shinR.rotation.x = Math.max(0, legSwing * 0.68);
+
+        v.bot.pelvis.position.y = v.bot.basePelvisY + bounce * 0.1 * s;
+        v.bot.pelvis.rotation.z = Math.sin(v.walkPhase) * 0.045;
+        v.bot.torso.position.y = v.bot.baseTorsoY + bounce * 0.13 * s;
+        v.bot.torso.rotation.x = 0.06 + (v.stunTimer > 0 ? -0.18 : 0);
+        v.bot.torso.rotation.y = Math.sin(v.walkPhase) * 0.08 + v.punchAnim * 0.25;
+
+        // Subtle mechanical flutter on car-door wings
+        const wingJitter = bounce * 0.07;
+        v.bot.doorWingL.rotation.y = v.bot.wingBaseYaw + wingJitter;
+        v.bot.doorWingR.rotation.y = -v.bot.wingBaseYaw - wingJitter;
+
+        // Articulated arms & forearms
+        v.bot.armL.rotation.x = -legSwing * 0.65 - v.punchAnim * 1.35;
+        v.bot.forearmL.rotation.x = -0.36 - v.punchAnim * 0.45;
+        if (v.flameTimer > 0) {
+          v.bot.armR.rotation.x = -1.45;
+          v.bot.forearmR.rotation.x = -0.12;
+        } else {
+          v.bot.armR.rotation.x = legSwing * 0.65 - v.punchAnim * 1.55;
+          v.bot.forearmR.rotation.x = -0.36 - v.punchAnim * 0.45;
+        }
 
         // EAT MEAT if close enough!
         if (distMeat < 2.4 && v.stunTimer <= 0) {
@@ -819,7 +744,6 @@ export class TrafficSystem {
                 const dot = (ox * fDir.x + oy * fDir.y + oz * fDir.z) / Math.max(0.01, od);
                 if (dot > 0.82) {
                   this.explodeTransformer(other, chaos, world, fb, true);
-                  // If the victim was right next to us, the chain reaction may have already blown us up too!
                   if (v.mode !== 'transformer') break;
                 }
               }
@@ -833,7 +757,6 @@ export class TrafficSystem {
       const isFleeing = v.mode === 'fleeing_car';
       if (isFleeing) {
         v.modeTimer -= dt;
-        // Nitro exhaust fire puffs behind fleeing car!
         if (Math.random() < 0.65) {
           const tail = new THREE.Vector3(
             v.x - Math.sin(v.yaw) * (v.halfLen + 0.3),
@@ -847,11 +770,9 @@ export class TrafficSystem {
           v.mode = 'car';
         }
       } else {
-        // Chaotic arbitrary-direction free steering!
         v.steerTimer -= dt;
         if (v.steerTimer <= 0) {
           v.steerTimer = 1.1 + Math.random() * 2.6;
-          // 45% wild sharp turn anywhere (0..2PI), 35% aim near a random intact building to wreck it, 20% gentle drift!
           const roll = Math.random();
           if (roll < 0.35 && allowChaos && world.destructibleBuildings.length > 0) {
             const intactList = world.destructibleBuildings.filter(
@@ -871,7 +792,7 @@ export class TrafficSystem {
         }
       }
 
-      // Keep inside playable city bounds smoothly
+      // Keep inside playable city bounds smoothly (fully dynamic with PLAYABLE_BOUNDS)
       if (v.x < B.minX + 10) v.targetYaw = Math.PI * 0.5 + (Math.random() - 0.5) * 0.7;
       else if (v.x > B.maxX - 10) v.targetYaw = -Math.PI * 0.5 + (Math.random() - 0.5) * 0.7;
       if (v.z < B.minZ + 10) v.targetYaw = (Math.random() - 0.5) * 0.7;
@@ -936,7 +857,6 @@ export class TrafficSystem {
               fb.carsWrecked++;
               wreckedThisFrame = true;
             } else {
-              // Slow bump bounces off
               v.x = prevX;
               v.z = prevZ;
               v.yaw += Math.PI * 0.85;
@@ -975,7 +895,6 @@ export class TrafficSystem {
               wreckedThisFrame = true;
               break;
             } else {
-              // Slight nudge apart
               const inv = d > 0.01 ? 1 / d : 1;
               const nx = (v.x - o.x) * inv;
               const nz = (v.z - o.z) * inv;
@@ -1004,7 +923,6 @@ export class TrafficSystem {
 
         if (dist < hitR && v.hitCooldown <= 0) {
           if (playerIsGiantMaggot) {
-            // SUPER INVINCIBLE GIANT MAGGOT SMASHES CARS TO PIECES!!
             this.wreckVehicle(v, chaos, 1.55);
             fb.carsWrecked++;
             fb.cameraShake = Math.max(fb.cameraShake, 0.38);

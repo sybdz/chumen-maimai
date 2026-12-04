@@ -1,14 +1,18 @@
 """
-Core Blender 3.4+ / 4.0+ procedural modeling toolkit for 《出门打舞萌》.
-Provides indie-release-grade geometry builders, smooth organic lofting,
-beveled automotive/architectural extrusions, and PBR material helpers.
+Core Blender 4.5+ procedural modeling & realistic PBR material toolkit for 《出门打舞萌》.
+Provides:
+- Realistic PBR material system with procedural micro-roughness, tangent-space normal maps,
+  subtle architectural/organic albedo weathering, clearcoat, and desaturated urban palettes
+- Automatic box-projected UVs for clean texture mapping on all procedural geometry
+- Vertex-color Ambient Occlusion (crevice darkening + ground-contact grime + sky lift)
+- Reusable mechanical, architectural, and organic geometry builders
 """
 
 import bpy
 import bmesh
 import math
 import os
-from mathutils import Vector, Matrix, Euler
+from mathutils import Vector
 
 SCRIPT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -20,6 +24,197 @@ def clear_scene():
     bpy.ops.wm.read_factory_settings(use_empty=True)
 
 
+# ---------------------------------------------------------------------------
+# Procedural Tileable Texture Generators (Compact 64x64 / 96x96 packed maps)
+# ---------------------------------------------------------------------------
+
+def _hash2(ix, iy, seed=0):
+    n = (ix * 374761393 + iy * 668265263 + seed * 1442695041) & 0xFFFFFFFF
+    n = ((n ^ (n >> 13)) * 1274126177) & 0xFFFFFFFF
+    return ((n ^ (n >> 16)) & 0xFFFF) / 65535.0
+
+
+def _tile_value_noise(u, v, freq, seed=0):
+    """Smooth tileable 2D value noise in [0, 1]."""
+    x = (u * freq) % freq
+    y = (v * freq) % freq
+    ix = int(math.floor(x)) % freq
+    iy = int(math.floor(y)) % freq
+    ix1 = (ix + 1) % freq
+    iy1 = (iy + 1) % freq
+    fx = x - math.floor(x)
+    fy = y - math.floor(y)
+    sx = fx * fx * (3.0 - 2.0 * fx)
+    sy = fy * fy * (3.0 - 2.0 * fy)
+    v00 = _hash2(ix, iy, seed)
+    v10 = _hash2(ix1, iy, seed)
+    v01 = _hash2(ix, iy1, seed)
+    v11 = _hash2(ix1, iy1, seed)
+    nx0 = v00 + (v10 - v00) * sx
+    nx1 = v01 + (v11 - v01) * sx
+    return nx0 + (nx1 - nx0) * sy
+
+
+def _fbm_tile(u, v, base_freq=4, octaves=3, seed=0):
+    val = 0.0
+    amp = 0.5
+    norm = 0.0
+    freq = base_freq
+    for o in range(octaves):
+        val += amp * _tile_value_noise(u, v, freq, seed + o * 17)
+        norm += amp
+        amp *= 0.5
+        freq *= 2
+    return val / max(1e-6, norm)
+
+
+def _compute_height_field(kind, size):
+    """Computes a tileable [0, 1] height field for a given surface kind."""
+    h = [0.5] * (size * size)
+    for y in range(size):
+        v = y / size
+        for x in range(size):
+            u = x / size
+            if kind == 'concrete':
+                n = _fbm_tile(u, v, 4, 3, 11)
+                fine = _tile_value_noise(u, v, 16, 29)
+                streak = _tile_value_noise(u, v * 0.25, 8, 41)
+                val = 0.52 * n + 0.28 * fine + 0.20 * streak
+            elif kind == 'tile_wall':
+                # Authentic Chinese urban exterior small ceramic facade tiles + weathering
+                tx = (u * 8.0) % 1.0
+                ty = (v * 16.0) % 1.0
+                grout = 1.0 if (tx < 0.08 or ty < 0.12) else 0.0
+                tile_var = _hash2(int(u * 8), int(v * 16), 53) * 0.16
+                weath = _fbm_tile(u, v, 4, 2, 71)
+                val = (0.18 if grout > 0.5 else (0.72 + tile_var)) * (0.82 + 0.28 * weath)
+            elif kind == 'stone':
+                bx = (u * 4.0) % 1.0
+                by = (v * 6.0) % 1.0
+                seam = 1.0 if (bx < 0.05 or by < 0.06) else 0.0
+                grain = _fbm_tile(u, v, 6, 3, 83)
+                val = 0.22 if seam > 0.5 else (0.55 + 0.40 * grain)
+            elif kind == 'fabric':
+                warp = 0.5 + 0.5 * math.sin(u * math.pi * 32.0)
+                weft = 0.5 + 0.5 * math.sin(v * math.pi * 32.0)
+                weave = 0.5 * (warp * 0.6 + weft * 0.6)
+                soft = _fbm_tile(u, v, 4, 2, 19)
+                val = 0.62 * weave + 0.38 * soft
+            elif kind == 'bark':
+                # Vertical bark furrows
+                ridge = _fbm_tile(u, v * 0.5, 8, 3, 97)
+                furrow = 0.5 + 0.5 * math.sin(u * math.pi * 16.0 + ridge * 4.5)
+                val = 0.55 * furrow + 0.45 * ridge
+            elif kind == 'organic':
+                # Subtle moist organic skin pores & micro-wrinkles
+                wrinkle = 0.5 + 0.5 * math.sin(v * math.pi * 12.0 + _fbm_tile(u, v, 4, 2, 31) * 3.0)
+                cell = _fbm_tile(u, v, 8, 3, 61)
+                val = 0.45 * wrinkle + 0.55 * cell
+            elif kind == 'metal_brushed':
+                streak = _tile_value_noise(u * 0.5, v, 16, 107)
+                fine = _tile_value_noise(u, v, 32, 113)
+                val = 0.72 * streak + 0.28 * fine
+            elif kind == 'plastic_matte':
+                grain = _tile_value_noise(u, v, 24, 131)
+                n = _fbm_tile(u, v, 8, 2, 137)
+                val = 0.60 * grain + 0.40 * n
+            elif kind == 'wood':
+                grain = 0.5 + 0.5 * math.sin((u * 10.0 + _fbm_tile(u, v, 4, 2, 149) * 2.2) * math.pi)
+                fine = _tile_value_noise(u, v, 16, 151)
+                val = 0.68 * grain + 0.32 * fine
+            else:
+                val = _fbm_tile(u, v, 6, 3, 7)
+            h[y * size + x] = max(0.0, min(1.0, val))
+    return h
+
+
+def _get_or_create_normal_image(kind, strength=1.6, size=48):
+    img_name = f"TexNorm_{kind}_{int(strength * 10)}"
+    img = bpy.data.images.get(img_name)
+    if img is not None:
+        return img
+
+    h = _compute_height_field(kind, size)
+    pixels = [0.0] * (size * size * 4)
+    for y in range(size):
+        ym = (y - 1) % size
+        yp = (y + 1) % size
+        for x in range(size):
+            xm = (x - 1) % size
+            xp = (x + 1) % size
+            dx = (h[y * size + xp] - h[y * size + xm]) * strength
+            dy = (h[yp * size + x] - h[ym * size + x]) * strength
+            nx, ny, nz = -dx, -dy, 1.0
+            inv_len = 1.0 / math.sqrt(nx * nx + ny * ny + nz * nz)
+            idx = (y * size + x) * 4
+            pixels[idx] = nx * inv_len * 0.5 + 0.5
+            pixels[idx + 1] = ny * inv_len * 0.5 + 0.5
+            pixels[idx + 2] = nz * inv_len * 0.5 + 0.5
+            pixels[idx + 3] = 1.0
+
+    img = bpy.data.images.new(img_name, width=size, height=size, alpha=False)
+    img.pixels.foreach_set(pixels)
+    img.colorspace_settings.name = 'Non-Color'
+    img.pack()
+    return img
+
+
+def _get_or_create_rough_metal_image(kind, base_rough, rough_var, metallic, size=48):
+    """Creates a glTF-ready packed Roughness(G) + Metallic(B) texture."""
+    key = f"TexMR_{kind}_{int(base_rough * 100)}_{int(rough_var * 100)}_{int(metallic * 100)}"
+    img = bpy.data.images.get(key)
+    if img is not None:
+        return img
+
+    h = _compute_height_field(kind, size)
+    pixels = [0.0] * (size * size * 4)
+    for i in range(size * size):
+        # Darker crevices (lower h) are slightly rougher
+        r_val = max(0.04, min(0.98, base_rough + (0.5 - h[i]) * rough_var * 2.0))
+        idx = i * 4
+        pixels[idx] = 1.0       # R (unused/AO)
+        pixels[idx + 1] = r_val # G (Roughness)
+        pixels[idx + 2] = metallic # B (Metallic)
+        pixels[idx + 3] = 1.0
+
+    img = bpy.data.images.new(key, width=size, height=size, alpha=False)
+    img.pixels.foreach_set(pixels)
+    img.colorspace_settings.name = 'Non-Color'
+    img.pack()
+    return img
+
+
+def _get_or_create_albedo_image(name_key, color, kind, var_strength=0.14, size=48):
+    """Creates a subtle weathered tileable albedo texture tinted to `color`."""
+    img_name = f"TexAlb_{name_key}"
+    img = bpy.data.images.get(img_name)
+    if img is not None:
+        return img
+
+    h = _compute_height_field(kind, size)
+    r0, g0, b0 = color
+    pixels = [0.0] * (size * size * 4)
+    for i in range(size * size):
+        delta = (h[i] - 0.5) * var_strength * 2.0
+        # Slight warm/cool dirt shift in crevices
+        stain = max(0.0, 0.45 - h[i]) * var_strength * 0.4
+        idx = i * 4
+        pixels[idx] = max(0.0, min(1.0, r0 * (1.0 + delta) - stain * 0.08))
+        pixels[idx + 1] = max(0.0, min(1.0, g0 * (1.0 + delta) - stain * 0.09))
+        pixels[idx + 2] = max(0.0, min(1.0, b0 * (1.0 + delta) - stain * 0.12))
+        pixels[idx + 3] = 1.0
+
+    img = bpy.data.images.new(img_name, width=size, height=size, alpha=False)
+    img.pixels.foreach_set(pixels)
+    img.colorspace_settings.name = 'sRGB'
+    img.pack()
+    return img
+
+
+# ---------------------------------------------------------------------------
+# Realistic PBR Material Builder
+# ---------------------------------------------------------------------------
+
 def make_mat(
     name,
     color,
@@ -30,24 +225,32 @@ def make_mat(
     alpha=1.0,
     coat=0.0,
     specular=0.5,
+    coat_roughness=0.08,
+    ior=1.5,
+    tex_kind=None,
+    tex_scale=1.0,
+    bump_strength=0.22,
+    rough_var=0.10,
+    albedo_var=0.0,
 ):
     mat = bpy.data.materials.get(name)
     if mat is None:
         mat = bpy.data.materials.new(name=name)
     mat.use_nodes = True
     nt = mat.node_tree
-    bsdf = None
-    for node in nt.nodes:
-        if node.type == 'BSDF_PRINCIPLED':
-            bsdf = node
-            break
-    if bsdf is None:
-        bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    nt.nodes.clear()
+
+    out_node = nt.nodes.new('ShaderNodeOutputMaterial')
+    bsdf = nt.nodes.new('ShaderNodeBsdfPrincipled')
+    nt.links.new(bsdf.outputs['BSDF'], out_node.inputs['Surface'])
 
     r, g, b = color
     bsdf.inputs['Base Color'].default_value = (r, g, b, 1.0)
     bsdf.inputs['Roughness'].default_value = roughness
     bsdf.inputs['Metallic'].default_value = metallic
+
+    if 'IOR' in bsdf.inputs:
+        bsdf.inputs['IOR'].default_value = ior
 
     if 'Specular IOR Level' in bsdf.inputs:
         bsdf.inputs['Specular IOR Level'].default_value = specular
@@ -58,6 +261,46 @@ def make_mat(
         bsdf.inputs['Coat Weight'].default_value = coat
     elif 'Clearcoat' in bsdf.inputs:
         bsdf.inputs['Clearcoat'].default_value = coat
+
+    if 'Coat Roughness' in bsdf.inputs:
+        bsdf.inputs['Coat Roughness'].default_value = coat_roughness
+    elif 'Clearcoat Roughness' in bsdf.inputs:
+        bsdf.inputs['Clearcoat Roughness'].default_value = coat_roughness
+
+    # Optional glTF-compatible procedural surface micro-detail textures
+    if tex_kind is not None:
+        uv_node = nt.nodes.new('ShaderNodeTexCoord')
+        mapping = nt.nodes.new('ShaderNodeMapping')
+        mapping.inputs['Scale'].default_value = (tex_scale, tex_scale, tex_scale)
+        nt.links.new(uv_node.outputs['UV'], mapping.inputs['Vector'])
+
+        if bump_strength > 0.0:
+            norm_img = _get_or_create_normal_image(tex_kind, strength=1.8, size=48)
+            tex_norm = nt.nodes.new('ShaderNodeTexImage')
+            tex_norm.image = norm_img
+            nt.links.new(mapping.outputs['Vector'], tex_norm.inputs['Vector'])
+            norm_map = nt.nodes.new('ShaderNodeNormalMap')
+            norm_map.inputs['Strength'].default_value = bump_strength
+            nt.links.new(tex_norm.outputs['Color'], norm_map.inputs['Color'])
+            nt.links.new(norm_map.outputs['Normal'], bsdf.inputs['Normal'])
+
+        if rough_var > 0.0:
+            mr_img = _get_or_create_rough_metal_image(tex_kind, roughness, rough_var, metallic, size=48)
+            tex_mr = nt.nodes.new('ShaderNodeTexImage')
+            tex_mr.image = mr_img
+            nt.links.new(mapping.outputs['Vector'], tex_mr.inputs['Vector'])
+            sep = nt.nodes.new('ShaderNodeSeparateColor')
+            nt.links.new(tex_mr.outputs['Color'], sep.inputs['Color'])
+            nt.links.new(sep.outputs['Green'], bsdf.inputs['Roughness'])
+            if metallic > 0.0:
+                nt.links.new(sep.outputs['Blue'], bsdf.inputs['Metallic'])
+
+        if albedo_var > 0.0:
+            alb_img = _get_or_create_albedo_image(name, color, tex_kind, var_strength=albedo_var, size=48)
+            tex_alb = nt.nodes.new('ShaderNodeTexImage')
+            tex_alb.image = alb_img
+            nt.links.new(mapping.outputs['Vector'], tex_alb.inputs['Vector'])
+            nt.links.new(tex_alb.outputs['Color'], bsdf.inputs['Base Color'])
 
     if emission is not None and emission_strength > 0.0:
         er, eg, eb = emission
@@ -71,7 +314,8 @@ def make_mat(
 
     if alpha < 1.0:
         bsdf.inputs['Alpha'].default_value = alpha
-        mat.blend_method = 'BLEND'
+        if hasattr(mat, 'blend_method'):
+            mat.blend_method = 'BLEND'
 
     return mat
 
@@ -86,6 +330,116 @@ def set_smooth(obj, smooth=True, auto_smooth_angle=None):
         obj.data.auto_smooth_angle = auto_smooth_angle
 
 
+def _generate_box_uvs(bm, uv_scale=1.0):
+    """Generates clean box-projected UVs on a bmesh so textures never stretch."""
+    uv_layer = bm.loops.layers.uv.verify()
+    for f in bm.faces:
+        n = f.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for loop in f.loops:
+            co = loop.vert.co
+            if az >= ax and az >= ay:
+                u, v = co.x * uv_scale, co.y * uv_scale
+            elif ax >= ay and ax >= az:
+                u, v = co.y * uv_scale, co.z * uv_scale
+            else:
+                u, v = co.x * uv_scale, co.z * uv_scale
+            loop[uv_layer].uv = (u, v)
+
+
+def apply_vertex_weathering(
+    obj,
+    ground_darken=0.18,
+    ground_height=2.0,
+    crevice_darken=0.12,
+    top_lift=0.03,
+    z_min=None,
+    warm_grime=True,
+):
+    """
+    Bakes lightweight per-corner vertex color AO + ground-contact weathering.
+    Exports natively to glTF COLOR_0 and blends with PBR Base Color in Three.js.
+    """
+    if obj is None or obj.type != 'MESH':
+        return obj
+    mesh = obj.data
+    if len(mesh.vertices) == 0 or len(mesh.polygons) == 0:
+        return obj
+
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.verts.ensure_lookup_table()
+    bm.faces.ensure_lookup_table()
+
+    # Compute world-space Z bounds
+    mat_w = obj.matrix_world
+    zs = [(mat_w @ v.co).z for v in bm.verts]
+    min_z = min(zs) if z_min is None else z_min
+
+    # Estimate per-vertex concavity / crevice factor from adjacent face normals
+    vert_crevice = {}
+    for v in bm.verts:
+        faces = v.link_faces
+        if len(faces) < 2:
+            vert_crevice[v.index] = 0.0
+            continue
+        # Measure angle dispersion & downward facing
+        avg_n = Vector((0, 0, 0))
+        for f in faces:
+            avg_n += f.normal
+        if avg_n.length > 1e-5:
+            avg_n.normalize()
+        # Check if adjacent edges are concave (crevice)
+        concave_sum = 0.0
+        for e in v.link_edges:
+            if len(e.link_faces) == 2:
+                f0, f1 = e.link_faces[0], e.link_faces[1]
+                other_v = e.other_vert(v)
+                edge_dir = (other_v.co - v.co)
+                if edge_dir.length > 1e-6:
+                    # Concave if face centers lie in direction of opposite face normal
+                    c0 = f0.calc_center_median()
+                    c1 = f1.calc_center_median()
+                    if (c1 - c0).dot(f0.normal) > 0.001:
+                        dot_n = max(-1.0, min(1.0, f0.normal.dot(f1.normal)))
+                        concave_sum += (1.0 - dot_n) * 0.5
+        vert_crevice[v.index] = min(1.0, concave_sum)
+
+    # Compute per-vertex AO/weathering on POINT domain so shared vertices stay welded in glTF
+    vert_colors = []
+    for v in bm.verts:
+        vn = v.normal
+        hemi = vn.z * top_lift if vn.z > 0 else vn.z * (crevice_darken * 0.55)
+        wz = (mat_w @ v.co).z
+        g_t = 0.0
+        if ground_height > 1e-4 and ground_darken > 0.0:
+            dz = max(0.0, wz - min_z)
+            if dz < ground_height:
+                g_t = (1.0 - dz / ground_height) ** 1.6
+        crev = vert_crevice.get(v.index, 0.0) * crevice_darken
+        shade = max(0.55, min(1.05, 1.0 - g_t * ground_darken - crev + hemi))
+        if warm_grime and g_t > 0.01:
+            r = max(0.0, min(1.0, shade * (1.0 + g_t * 0.02)))
+            g = max(0.0, min(1.0, shade))
+            b = max(0.0, min(1.0, shade * (1.0 - g_t * 0.05)))
+        else:
+            r = g = b = max(0.0, min(1.0, shade))
+        vert_colors.append((r, g, b, 1.0))
+
+    bm.free()
+    attr = mesh.color_attributes.get("Color")
+    if attr is None:
+        attr = mesh.color_attributes.new(name="Color", type='BYTE_COLOR', domain='POINT')
+    mesh.color_attributes.active_color = attr
+    for i, col in enumerate(vert_colors):
+        attr.data[i].color = col
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# Geometry Builders
+# ---------------------------------------------------------------------------
+
 def create_mesh_obj(
     name,
     bm,
@@ -94,8 +448,10 @@ def create_mesh_obj(
     location=(0, 0, 0),
     rotation=(0, 0, 0),
     auto_smooth=None,
+    uv_scale=0.5,
 ):
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    _generate_box_uvs(bm, uv_scale=uv_scale)
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
     bm.free()
@@ -122,6 +478,7 @@ def add_box(
     bevel=0.0,
     bevel_segs=2,
     smooth=False,
+    uv_scale=0.5,
 ):
     bm = bmesh.new()
     bmesh.ops.create_cube(bm, size=1.0)
@@ -144,6 +501,7 @@ def add_box(
         location=location,
         rotation=rotation,
         auto_smooth=math.radians(42) if smooth else None,
+        uv_scale=uv_scale,
     )
 
 
@@ -158,6 +516,7 @@ def add_cylinder(
     mat=None,
     smooth=True,
     bevel=0.0,
+    uv_scale=0.5,
 ):
     bm = bmesh.new()
     bmesh.ops.create_cone(
@@ -188,6 +547,7 @@ def add_cylinder(
         location=location,
         rotation=rotation,
         auto_smooth=math.radians(38) if smooth else None,
+        uv_scale=uv_scale,
     )
 
 
@@ -539,6 +899,41 @@ def add_ring_wedge(
     )
 
 
+def add_half_visor(
+    name,
+    radius,
+    length,
+    thickness=0.015,
+    segs=12,
+    location=(0, 0, 0),
+    rotation=(0, 0, 0),
+    mat=None,
+):
+    """Open half-cylinder sun-hood visor extending along -Y (top arch in +Z)."""
+    bm = bmesh.new()
+    r_in = max(0.01, radius - thickness)
+    r_out = radius
+    front_in, front_out, back_in, back_out = [], [], [], []
+    for i in range(segs + 1):
+        a = (i / segs) * math.pi  # 0 to pi (+X -> +Z -> -X)
+        ca, sa = math.cos(a), math.sin(a)
+        # Angled front rim: extends further at top (+Z) than sides
+        y_front = -length * (0.55 + 0.45 * sa)
+        back_in.append(bm.verts.new((ca * r_in, 0.0, sa * r_in)))
+        back_out.append(bm.verts.new((ca * r_out, 0.0, sa * r_out)))
+        front_in.append(bm.verts.new((ca * r_in, y_front, sa * r_in)))
+        front_out.append(bm.verts.new((ca * r_out, y_front, sa * r_out)))
+
+    for i in range(segs):
+        bm.faces.new((back_out[i], back_out[i + 1], front_out[i + 1], front_out[i]))
+        bm.faces.new((back_in[i + 1], back_in[i], front_in[i], front_in[i + 1]))
+        bm.faces.new((front_out[i], front_out[i + 1], front_in[i + 1], front_in[i]))
+        bm.faces.new((back_in[i], back_in[i + 1], back_out[i + 1], back_out[i]))
+    bm.faces.new((back_in[0], back_out[0], front_out[0], front_in[0]))
+    bm.faces.new((back_out[-1], back_in[-1], front_in[-1], front_out[-1]))
+    return create_mesh_obj(name, bm, mat=mat, smooth=True, location=location, rotation=rotation)
+
+
 def add_empty(name, location=(0, 0, 0)):
     emp = bpy.data.objects.new(name, None)
     bpy.context.collection.objects.link(emp)
@@ -567,7 +962,7 @@ def join_objects(objs, new_name):
 def export_glb(filename):
     filepath = os.path.join(OUT_DIR, filename)
     bpy.ops.object.select_all(action='SELECT')
-    bpy.ops.export_scene.gltf(
+    kwargs = dict(
         filepath=filepath,
         export_format='GLB',
         use_selection=True,
@@ -577,5 +972,10 @@ def export_glb(filename):
         export_normals=True,
         export_texcoords=True,
     )
+    # Blender 4.2+ needs export_vertex_color='ACTIVE' to export COLOR_0 without shader link
+    try:
+        bpy.ops.export_scene.gltf(**kwargs, export_vertex_color='ACTIVE')
+    except TypeError:
+        bpy.ops.export_scene.gltf(**kwargs)
     size_kb = os.path.getsize(filepath) / 1024.0
     print(f"[EXPORTED] {filename} ({size_kb:.1f} KB)")

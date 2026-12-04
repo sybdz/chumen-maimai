@@ -175,35 +175,130 @@ function createFrontDoorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function drawManholeCover(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number): void {
+  ctx.save();
+  // Recessed concrete collar
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 3, 0, Math.PI * 2);
+  ctx.fillStyle = '#45484d';
+  ctx.fill();
+
+  // Cast-iron lid
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = '#2a2d32';
+  ctx.fill();
+  ctx.strokeStyle = '#1c1e22';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Inner concentric ring & cross hatch
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.72, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(90, 96, 106, 0.55)';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(72, 76, 84, 0.55)';
+  ctx.lineWidth = 1.2;
+  for (let d = -r * 0.55; d <= r * 0.55; d += 5) {
+    ctx.beginPath();
+    ctx.moveTo(cx + d, cy - r * 0.55);
+    ctx.lineTo(cx + d, cy + r * 0.55);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx - r * 0.55, cy + d);
+    ctx.lineTo(cx + r * 0.55, cy + d);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function createRoadTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
+  const rng = makeRng(104729);
 
-  ctx.fillStyle = '#32363d';
+  // Grounded weathered urban asphalt base
+  ctx.fillStyle = '#363a40';
   ctx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 6000; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 42 + Math.floor(Math.random() * 26);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
+  // Subtle darkened wheel-track ruts along the 4 traffic lanes
+  const laneCenters = [72, 188, 324, 440];
+  for (const lx of laneCenters) {
+    for (const offset of [-16, 16]) {
+      const grad = ctx.createLinearGradient(lx + offset - 14, 0, lx + offset + 14, 0);
+      grad.addColorStop(0, 'rgba(20, 22, 26, 0)');
+      grad.addColorStop(0.5, 'rgba(20, 22, 26, 0.16)');
+      grad.addColorStop(1, 'rgba(20, 22, 26, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(lx + offset - 14, 0, 28, 512);
+    }
   }
 
-  ctx.fillStyle = 'rgba(235,238,242,0.75)';
-  ctx.fillRect(10, 0, 7, 512);
-  ctx.fillRect(495, 0, 7, 512);
+  // Fine mineral asphalt aggregate grain
+  for (let i = 0; i < 9500; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const v = 42 + Math.floor(rng() * 30);
+    const tint = Math.floor(rng() * 4);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + tint})`;
+    ctx.fillRect(x, y, rng() > 0.7 ? 2 : 1.4, rng() > 0.7 ? 2 : 1.4);
+  }
 
-  ctx.fillStyle = '#e5b838';
+  // Subtle asphalt tar repair patch & hairline crack
+  ctx.fillStyle = 'rgba(32, 35, 40, 0.42)';
+  ctx.fillRect(310, 148, 58, 86);
+  ctx.strokeStyle = 'rgba(18, 20, 24, 0.55)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(86, 60);
+  ctx.lineTo(104, 118);
+  ctx.lineTo(95, 178);
+  ctx.lineTo(116, 234);
+  ctx.stroke();
+
+  // Cast-iron manhole cover in outer lane
+  drawManholeCover(ctx, 412, 344, 15);
+
+  // Gutter dust accumulation along curb edges
+  const leftGutter = ctx.createLinearGradient(0, 0, 24, 0);
+  leftGutter.addColorStop(0, 'rgba(125, 122, 116, 0.22)');
+  leftGutter.addColorStop(1, 'rgba(125, 122, 116, 0)');
+  ctx.fillStyle = leftGutter;
+  ctx.fillRect(0, 0, 24, 512);
+
+  const rightGutter = ctx.createLinearGradient(488, 0, 512, 0);
+  rightGutter.addColorStop(0, 'rgba(125, 122, 116, 0)');
+  rightGutter.addColorStop(1, 'rgba(125, 122, 116, 0.22)');
+  ctx.fillStyle = rightGutter;
+  ctx.fillRect(488, 0, 24, 512);
+
+  // Slightly weathered off-white edge lines
+  ctx.fillStyle = 'rgba(218, 222, 226, 0.68)';
+  ctx.fillRect(11, 0, 6, 512);
+  ctx.fillRect(495, 0, 6, 512);
+
+  // Grounded ochre-yellow double center line (non-neon)
+  ctx.fillStyle = 'rgba(205, 164, 66, 0.84)';
   ctx.fillRect(247, 0, 6, 512);
   ctx.fillRect(259, 0, 6, 512);
 
-  ctx.fillStyle = 'rgba(235,238,242,0.65)';
+  // Dashed lane dividers
+  ctx.fillStyle = 'rgba(218, 222, 226, 0.60)';
   for (let y = 24; y < 512; y += 128) {
-    ctx.fillRect(128, y, 6, 68);
-    ctx.fillRect(378, y, 6, 68);
+    ctx.fillRect(128, y, 5, 66);
+    ctx.fillRect(379, y, 5, 66);
+  }
+
+  // Subtle tire wear speckles over paint lines so paint looks lived-in
+  for (let i = 0; i < 650; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    ctx.fillStyle = 'rgba(54, 58, 64, 0.45)';
+    ctx.fillRect(x, y, 2, 2);
   }
 
   const tex = new THREE.CanvasTexture(c);
@@ -219,29 +314,62 @@ function createIntersectionTexture(): THREE.CanvasTexture {
   c.width = 512;
   c.height = 512;
   const ctx = c.getContext('2d')!;
+  const rng = makeRng(20831);
 
-  ctx.fillStyle = '#31353c';
+  ctx.fillStyle = '#34383e';
   ctx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 4000; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const v = 42 + Math.floor(Math.random() * 24);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
-    ctx.fillRect(x, y, 2, 2);
+
+  for (let i = 0; i < 6800; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    const v = 42 + Math.floor(rng() * 28);
+    ctx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+    ctx.fillRect(x, y, 1.8, 1.8);
   }
 
-  // Chaotic tire skid marks in lawless intersections!
-  ctx.strokeStyle = 'rgba(14, 16, 20, 0.55)';
-  ctx.lineWidth = 7;
+  // Weathered Chinese zebra crosswalks (斑马线) + stop lines on all 4 road approaches
+  // Pad is 22.4m x 22.4m; inner road intersection is 16m x 16m (px 73..439), outer 0..73 & 439..512 are crosswalk zones
+  ctx.fillStyle = 'rgba(216, 220, 224, 0.66)';
+  // North & South crosswalks (stripes running N-S across road width px 84..428)
+  for (let x = 86; x <= 414; x += 26) {
+    ctx.fillRect(x, 10, 13, 52);
+    ctx.fillRect(x, 450, 13, 52);
+  }
+  // West & East crosswalks (stripes running E-W across road width px 84..428)
+  for (let y = 86; y <= 414; y += 26) {
+    ctx.fillRect(10, y, 52, 13);
+    ctx.fillRect(450, y, 52, 13);
+  }
+  // Stop lines just outside crosswalks
+  ctx.fillStyle = 'rgba(216, 220, 224, 0.56)';
+  ctx.fillRect(256, 2, 174, 4);
+  ctx.fillRect(82, 506, 174, 4);
+  ctx.fillRect(2, 82, 4, 174);
+  ctx.fillRect(506, 256, 4, 174);
+
+  // Subtle tire wear over crosswalk paint
+  for (let i = 0; i < 900; i++) {
+    const x = rng() * 512;
+    const y = rng() * 512;
+    ctx.fillStyle = 'rgba(52, 56, 62, 0.36)';
+    ctx.fillRect(x, y, 3, 2);
+  }
+
+  // Chaotic tire skid marks in lawless intersections
+  ctx.strokeStyle = 'rgba(18, 20, 24, 0.48)';
+  ctx.lineWidth = 6;
   ctx.beginPath();
-  ctx.arc(256, 256, 132, 0.3, 2.4);
+  ctx.arc(256, 256, 118, 0.3, 2.35);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(256, 256, 114, 0.35, 2.35);
+  ctx.arc(256, 256, 102, 0.35, 2.3);
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(276, 240, 148, 3.3, 5.2);
+  ctx.arc(272, 242, 126, 3.3, 5.1);
   ctx.stroke();
+
+  // Central utility manhole
+  drawManholeCover(ctx, 226, 282, 13);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -254,12 +382,31 @@ function createSidewalkTexture(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#a2a5aa';
+  const rng = makeRng(7717);
+
+  ctx.fillStyle = '#9a9d9f';
   ctx.fillRect(0, 0, 256, 256);
 
-  ctx.strokeStyle = '#858990';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 256; i += 64) {
+  // Per-tile muted concrete paver variation (Chinese municipal permeable brick style)
+  const tile = 64;
+  for (let gx = 0; gx < 256; gx += tile) {
+    for (let gy = 0; gy < 256; gy += tile) {
+      const shade = 148 + Math.floor((rng() - 0.5) * 18);
+      const warm = Math.floor((rng() - 0.4) * 6);
+      ctx.fillStyle = `rgb(${shade + warm},${shade},${shade - Math.floor(warm * 0.4)})`;
+      ctx.fillRect(gx + 1, gy + 1, tile - 2, tile - 2);
+
+      // Subtle inner paver sub-joint
+      ctx.strokeStyle = 'rgba(110, 114, 118, 0.38)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(gx + 3, gy + 3, tile - 6, tile - 6);
+    }
+  }
+
+  // Crisp mortar joints & curbstone seams
+  ctx.strokeStyle = '#787c81';
+  ctx.lineWidth = 2.5;
+  for (let i = 0; i <= 256; i += tile) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
     ctx.lineTo(i, 256);
@@ -269,16 +416,19 @@ function createSidewalkTexture(): THREE.CanvasTexture {
     ctx.lineTo(256, i);
     ctx.stroke();
   }
-  for (let i = 0; i < 800; i++) {
-    const v = 148 + Math.floor(Math.random() * 28);
-    ctx.fillStyle = `rgb(${v},${v},${v + 2})`;
-    ctx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+
+  // Fine stone aggregate grain & subtle weathering stains
+  for (let i = 0; i < 1600; i++) {
+    const v = 132 + Math.floor(rng() * 40);
+    ctx.fillStyle = `rgba(${v},${v},${v + 2},0.45)`;
+    ctx.fillRect(rng() * 256, rng() * 256, 2, 2);
   }
 
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -302,15 +452,33 @@ function createWoodFloorTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createTileTexture(base = '#eaecef', line = '#cfd4dc'): THREE.CanvasTexture {
+function createTileTexture(base = '#dedad2', line = '#bbb5aa'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
+  const rng = makeRng(4409);
+
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle stone/granite per-tile variation
+  for (let gx = 0; gx < 256; gx += 64) {
+    for (let gy = 0; gy < 256; gy += 64) {
+      const alpha = (rng() - 0.5) * 0.08;
+      ctx.fillStyle = alpha > 0 ? `rgba(255,255,255,${alpha.toFixed(3)})` : `rgba(40,38,34,${(-alpha).toFixed(3)})`;
+      ctx.fillRect(gx, gy, 64, 64);
+    }
+  }
+
+  for (let i = 0; i < 900; i++) {
+    const dark = rng() > 0.5;
+    ctx.fillStyle = dark ? 'rgba(60,58,54,0.08)' : 'rgba(255,255,255,0.10)';
+    ctx.fillRect(rng() * 256, rng() * 256, 2, 2);
+  }
+
   ctx.strokeStyle = line;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3;
   for (let i = 0; i <= 256; i += 64) {
     ctx.beginPath();
     ctx.moveTo(i, 0);
@@ -325,6 +493,7 @@ function createTileTexture(base = '#eaecef', line = '#cfd4dc'): THREE.CanvasText
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -363,10 +532,10 @@ function createArcadeCarpetTexture(): THREE.CanvasTexture {
 }
 
 const BUILDING_PALETTE: Record<'resA' | 'resB' | 'comA' | 'comB', { wall: number; win: number }> = {
-  resA: { wall: 0xd9c2a3, win: 0x3a5166 },
-  resB: { wall: 0xcfd4db, win: 0x3b4d63 },
-  comA: { wall: 0xc99c7c, win: 0x2f4b66 },
-  comB: { wall: 0x8fa8c2, win: 0x1d3550 },
+  resA: { wall: 0xcab69b, win: 0x3b4d5e },
+  resB: { wall: 0xc2c6cc, win: 0x3a4a5c },
+  comA: { wall: 0xb8967c, win: 0x31495e },
+  comB: { wall: 0x7e94ab, win: 0x1e344a },
 };
 
 export class CityWorldBuilder {
@@ -424,32 +593,34 @@ export class CityWorldBuilder {
     const interTex = track(createIntersectionTexture());
     const swTex = track(createSidewalkTexture());
     const woodTex = track(createWoodFloorTexture());
-    const mallTileTex = track(createTileTexture('#ebe7df', '#d1cabd'));
+    const mallTileTex = track(createTileTexture('#e3dfd6', '#c6bfb2'));
+    const plazaStoneTex = track(createTileTexture('#c8c4bc', '#a9a49b'));
     const arcadeCarpetTex = track(createArcadeCarpetTexture());
 
-    const mBaseGround = track(new THREE.MeshStandardMaterial({ color: 0x464b52, roughness: 0.95 }));
-    const mInter = track(new THREE.MeshStandardMaterial({ map: interTex, roughness: 0.85 }));
-    const mGrass = track(new THREE.MeshStandardMaterial({ color: 0x4f7d46, roughness: 0.94 }));
-    const mBlindStrip = track(new THREE.MeshStandardMaterial({ color: 0xd9b23a, roughness: 0.78 }));
+    const mBaseGround = track(new THREE.MeshStandardMaterial({ color: 0x3e434a, roughness: 0.96 }));
+    const mInter = track(new THREE.MeshStandardMaterial({ map: interTex, roughness: 0.88 }));
+    const mGrass = track(new THREE.MeshStandardMaterial({ color: 0x4e6e44, roughness: 0.95 }));
+    const mBlindStrip = track(new THREE.MeshStandardMaterial({ color: 0xc4a246, roughness: 0.82 }));
+    const mCurb = track(new THREE.MeshStandardMaterial({ color: 0x868a90, roughness: 0.9 }));
 
-    // --- 1. Base Earth Plane ---
-    const baseGeo = track(new THREE.PlaneGeometry(520, 520));
+    // --- 1. Base Earth Plane (Covers 5x5 Expanded Metropolis) ---
+    const baseGeo = track(new THREE.PlaneGeometry(760, 760));
     const baseMesh = new THREE.Mesh(baseGeo, mBaseGround);
     baseMesh.rotation.x = -Math.PI / 2;
-    baseMesh.position.set(0, -0.04, -76);
+    baseMesh.position.set(0, -0.04, -80);
     baseMesh.receiveShadow = true;
     group.add(baseMesh);
 
-    // --- 2. Road Network (NO TRAFFIC LIGHTS! Pure Free-For-All City!) ---
+    // --- 2. 5x5 Road Network (NO TRAFFIC LIGHTS! Pure Free-For-All City!) ---
     const roadW = CITY_GRID.ROAD_HALF_W * 2;
-    const ewSpan = 380;
-    const nsSpan = 350;
+    const ewSpan = 480;
+    const nsSpan = 480;
 
     for (const rz of CITY_GRID.ROAD_ZS) {
       const tex = track(roadTex.clone());
       tex.needsUpdate = true;
       tex.repeat.set(1, Math.round(ewSpan / 18));
-      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86 }));
+      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88 }));
       const geo = track(new THREE.PlaneGeometry(roadW, ewSpan));
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
@@ -463,17 +634,17 @@ export class CityWorldBuilder {
       const tex = track(roadTex.clone());
       tex.needsUpdate = true;
       tex.repeat.set(1, Math.round(nsSpan / 18));
-      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.86 }));
+      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88 }));
       const geo = track(new THREE.PlaneGeometry(roadW, nsSpan));
       const m = new THREE.Mesh(geo, mat);
       m.rotation.x = -Math.PI / 2;
-      m.position.set(rx, 0.005, -75);
+      m.position.set(rx, 0.005, -80);
       m.receiveShadow = true;
       group.add(m);
     }
 
-    // Lawless intersection pads with tire skid marks (ZERO traffic lights!)
-    const interGeo = track(new THREE.PlaneGeometry(21.6, 21.6));
+    // 25 Lawless intersection pads with weathered crosswalks & tire skid marks
+    const interGeo = track(new THREE.PlaneGeometry(22.4, 22.4));
     for (const ix of CITY_GRID.ROAD_XS) {
       for (const iz of CITY_GRID.ROAD_ZS) {
         const pad = new THREE.Mesh(interGeo, mInter);
@@ -484,17 +655,24 @@ export class CityWorldBuilder {
       }
     }
 
-    // --- 3. Raised City Block Platforms & Sidewalks ---
-    const addSidewalkBlock = (minX: number, maxX: number, minZ: number, maxZ: number, isPark = false) => {
+    // --- 3. Raised City Block Platforms & Sidewalks (6x6 Grid) ---
+    const addSidewalkBlock = (
+      minX: number,
+      maxX: number,
+      minZ: number,
+      maxZ: number,
+      style: 'normal' | 'park' | 'cbd' = 'normal'
+    ) => {
       const w = maxX - minX;
       const d = maxZ - minZ;
       const cx = (minX + maxX) * 0.5;
       const cz = (minZ + maxZ) * 0.5;
 
-      const tex = track(swTex.clone());
+      const baseTex = style === 'cbd' ? plazaStoneTex : swTex;
+      const tex = track(baseTex.clone());
       tex.needsUpdate = true;
       tex.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(d / 4)));
-      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: 0.88 }));
+      const mat = track(new THREE.MeshStandardMaterial({ map: tex, roughness: style === 'cbd' ? 0.82 : 0.90 }));
 
       const geo = track(new THREE.BoxGeometry(w, CITY_GRID.SIDEWALK_Y, d));
       const mesh = new THREE.Mesh(geo, mat);
@@ -503,13 +681,13 @@ export class CityWorldBuilder {
       group.add(mesh);
 
       const stripInset = 1.1;
-      if (w > 10 && d > 10) {
-        const sTop = new THREE.Mesh(track(new THREE.PlaneGeometry(w - 3, 0.36)), mBlindStrip);
+      if (w > 12 && d > 12) {
+        const sTop = new THREE.Mesh(track(new THREE.PlaneGeometry(w - 3.6, 0.34)), mBlindStrip);
         sTop.rotation.x = -Math.PI / 2;
         sTop.position.set(cx, CITY_GRID.SIDEWALK_Y + 0.006, minZ + stripInset);
         group.add(sTop);
 
-        const sBot = new THREE.Mesh(track(new THREE.PlaneGeometry(w - 3, 0.36)), mBlindStrip);
+        const sBot = new THREE.Mesh(track(new THREE.PlaneGeometry(w - 3.6, 0.34)), mBlindStrip);
         sBot.rotation.x = -Math.PI / 2;
         sBot.position.set(cx, CITY_GRID.SIDEWALK_Y + 0.006, maxZ - stripInset);
         group.add(sBot);
@@ -526,7 +704,7 @@ export class CityWorldBuilder {
         physicsStatic: true,
       });
 
-      if (isPark) {
+      if (style === 'park') {
         const lawnW = w - 8.4;
         const lawnD = d - 8.4;
         const lawnGeo = track(new THREE.PlaneGeometry(lawnW, lawnD));
@@ -536,7 +714,10 @@ export class CityWorldBuilder {
         lawn.receiveShadow = true;
         group.add(lawn);
 
-        const pathMat = track(new THREE.MeshStandardMaterial({ color: 0xc2beb5, roughness: 0.85 }));
+        const pTex = track(plazaStoneTex.clone());
+        pTex.needsUpdate = true;
+        pTex.repeat.set(2, 12);
+        const pathMat = track(new THREE.MeshStandardMaterial({ map: pTex, roughness: 0.86 }));
         const p1 = new THREE.Mesh(track(new THREE.PlaneGeometry(4.6, lawnD + 1.2)), pathMat);
         p1.rotation.x = -Math.PI / 2;
         p1.position.set(cx, CITY_GRID.SIDEWALK_Y + 0.018, cz);
@@ -549,46 +730,58 @@ export class CityWorldBuilder {
         p2.receiveShadow = true;
         group.add(p2);
 
-        const pDiag = new THREE.Mesh(track(new THREE.PlaneGeometry(4.0, lawnW * 1.32)), pathMat);
+        const pDiag = new THREE.Mesh(track(new THREE.PlaneGeometry(3.8, lawnW * 1.32)), pathMat);
         pDiag.rotation.x = -Math.PI / 2;
         pDiag.rotation.z = -Math.PI / 4;
         pDiag.position.set(cx, CITY_GRID.SIDEWALK_Y + 0.019, cz);
         pDiag.receiveShadow = true;
         group.add(pDiag);
 
+        // Low granite curb around central pavilion plaza
+        const centerPlaza = new THREE.Mesh(track(new THREE.CylinderGeometry(8.2, 8.4, 0.04, 24)), mCurb);
+        centerPlaza.position.set(cx, CITY_GRID.SIDEWALK_Y + 0.02, cz);
+        centerPlaza.receiveShadow = true;
+        group.add(centerPlaza);
+
         minimapBlocks.push({ minX: minX + 4, maxX: maxX - 4, minZ: minZ + 4, maxZ: maxZ - 4, kind: 'park' });
       }
     };
 
     const xRanges: [number, number][] = [
-      [-150, -84],
+      [-212, -160],
+      [-144, -84],
       [-68, -8],
       [8, 68],
-      [84, 150],
+      [84, 144],
+      [160, 212],
     ];
     const zRanges: [number, number][] = [
-      [8, 54],
+      [84, 134],
+      [8, 68],
       [-68, -8],
       [-144, -84],
-      [-216, -160],
+      [-220, -160],
+      [-294, -236],
     ];
 
     for (let xi = 0; xi < xRanges.length; xi++) {
       for (let zi = 0; zi < zRanges.length; zi++) {
         const [x0, x1] = xRanges[xi];
         const [z0, z1] = zRanges[zi];
-        const isPark = xi === 2 && zi === 1;
-        addSidewalkBlock(x0, x1, z0, z1, isPark);
+        const isCentralPark = xi === 3 && zi === 2;
+        const isEastPark = xi === 4 && zi === 3;
+        const isCbd = zi >= 4 && xi >= 1 && xi <= 4;
+        addSidewalkBlock(x0, x1, z0, z1, isCentralPark || isEastPark ? 'park' : isCbd ? 'cbd' : 'normal');
       }
     }
 
-    // --- 4. PROTAGONIST'S WALKABLE 2-STORY HOME ---
+    // --- 4. PROTAGONIST'S WALKABLE 2-STORY HOME (100% Preserved!) ---
     this.buildWalkableHome(group, assets, addBoxMesh, track, woodTex, colliders, openableWalls, minimapBlocks);
 
     // --- 5. OPEN LOT NEXT TO HOME ---
     this.buildOpenPlaza(group, track, minimapBlocks);
 
-    // --- 6. GRAND SHOPPING MALL & ARCADE HALL (maimai DX still playable amid apocalypse!) ---
+    // --- 6. GRAND SHOPPING MALL & ARCADE HALL (North Block Z: -278..-242) ---
     this.buildShoppingMallAndArcade(group, assets, addBoxMesh, track, mallTileTex, arcadeCarpetTex, minimapBlocks);
 
     // --- 7. POPULATE DESTRUCTIBLE CITY BUILDINGS & STREET PROPS ---
@@ -676,18 +869,47 @@ export class CityWorldBuilder {
       }
     };
 
-    // Block SW-South (around Home & BBQ Plaza)
+    const populatePark = (cx: number, cz: number) => {
+      placeProp(assets.parkPavilion, cx, cz, 0, 2.2, 4.5);
+      const offsets: [number, number][] = [
+        [-20, 20], [-12, 22], [14, 21], [21, 16],
+        [-21, -18], [-13, -21], [15, -20], [22, -14],
+        [-16, 7], [16, -6], [-8, -11], [10, 12],
+      ];
+      for (const [ox, oz] of offsets) {
+        placeProp(assets.tree, cx + ox, cz + oz, rng() * 6.28, 0.65, 3.8, 0.92 + rng() * 0.28);
+      }
+      const benchOffsets: [number, number, number][] = [
+        [-5, 10, 0], [5, 10, 0], [-5, -10, Math.PI], [5, -10, Math.PI],
+        [-10, 0, Math.PI / 2], [10, 0, -Math.PI / 2],
+      ];
+      for (const [ox, oz, brot] of benchOffsets) {
+        placeProp(assets.bench, cx + ox, cz + oz, brot, 0.65, 0.9);
+      }
+    };
+
+    // =========================================================================
+    // A. CORE CENTRAL STRIP (xi = 2, 3) — Home, Parks, Commercial & Core CBD
+    // =========================================================================
+
+    // (xi=2, zi=1) Home Block (X: -68..-8, Z: 8..68) — Home & BBQ Plaza preserved!
     placeBuilding('resA', -60, 22, Math.PI, 7.6, 5.4, 19.5, 0.92);
-    placeBuilding('resA', -56, 40, Math.PI, 7.6, 5.4, 19.5, 1.0);
-    placeBuilding('resB', -28, 41, Math.PI, 8.2, 6.2, 28.0, 0.85);
+    placeBuilding('resA', -55, 48, Math.PI, 7.6, 5.4, 19.5, 1.0);
+    placeBuilding('resB', -26, 48, Math.PI, 8.2, 6.2, 28.0, 0.86);
+    placeProp(assets.tree, -42, 44, 0.7, 0.65, 3.6);
+    placeProp(assets.tree, -40, 58, 2.1, 0.65, 3.6);
+    placeProp(assets.bench, -41, 52, Math.PI / 2, 0.65, 0.9);
 
-    // Block SE-South
-    placeBuilding('comA', 24, 20, Math.PI, 9.2, 6.2, 21.0, 0.95);
-    placeBuilding('resA', 50, 20, Math.PI, 7.6, 5.4, 19.5, 1.05);
-    placeBuilding('resB', 25, 40, Math.PI, 8.2, 6.2, 28.0, 1.0);
-    placeBuilding('resA', 52, 40, 0, 7.6, 5.4, 19.5, 0.95);
+    // (xi=3, zi=1) SE-South Old Residential + Street-Front Shops (X: 8..68, Z: 8..68)
+    placeBuilding('comA', 24, 21, Math.PI, 9.2, 6.2, 21.0, 0.95);
+    placeBuilding('resA', 52, 21, Math.PI, 7.6, 5.4, 19.5, 1.05);
+    placeBuilding('resB', 24, 50, 0, 8.2, 6.2, 28.0, 0.96);
+    placeBuilding('resA', 52, 50, 0, 7.6, 5.4, 19.5, 0.95);
+    placeProp(assets.tree, 38, 35, 1.1, 0.65, 3.6);
+    placeProp(assets.bench, 38, 40, 0, 0.65, 0.9);
+    placeProp(assets.scooter, 14, 34, Math.PI / 2, 0.45, 1.0);
 
-    // Block Mid-West (right across the street from Home — prime viewing for cars smashing buildings!)
+    // (xi=2, zi=2) Mid-West Mixed Residential & Street Shops (X: -68..-8, Z: -68..-8)
     placeBuilding('resA', -53, -22, 0, 7.6, 5.4, 19.5, 1.0);
     placeBuilding('comA', -24, -22, 0, 9.2, 6.2, 21.0, 0.92);
     placeBuilding('resB', -53, -52, Math.PI, 8.2, 6.2, 28.0, 0.92);
@@ -697,35 +919,22 @@ export class CityWorldBuilder {
     placeProp(assets.tree, -32, -37, 1.8, 0.7, 3.5);
     placeProp(assets.scooter, -14, -33, -Math.PI / 2, 0.45, 1.0);
 
-    // Block Mid-East: Central City Park
-    placeProp(assets.parkPavilion, 38, -38, 0, 2.2, 4.5);
-    const parkTrees: [number, number][] = [
-      [18, -18], [26, -16], [52, -17], [59, -22],
-      [17, -56], [25, -59], [53, -58], [60, -52],
-      [22, -31], [54, -44], [30, -49], [48, -26],
-    ];
-    for (const [tx, tz] of parkTrees) {
-      placeProp(assets.tree, tx, tz, rng() * 6.28, 0.65, 3.8, 0.95 + rng() * 0.28);
-    }
-    const parkBenches: [number, number, number][] = [
-      [33, -28, 0], [43, -28, 0], [33, -48, Math.PI], [43, -48, Math.PI],
-      [28, -38, Math.PI / 2], [48, -38, -Math.PI / 2],
-    ];
-    for (const [bx, bz, brot] of parkBenches) {
-      placeProp(assets.bench, bx, bz, brot, 0.65, 0.9);
-    }
+    // (xi=3, zi=2) Central City Park (X: 8..68, Z: -68..-8)
+    populatePark(38, -38);
 
-    // Block North-West
+    // (xi=2, zi=3) Mid-North West Commercial (X: -68..-8, Z: -144..-84)
     placeBuilding('comB', -52, -100, 0, 8.4, 7.2, 36.0, 0.95);
     placeBuilding('comA', -24, -99, 0, 9.2, 6.2, 21.0, 1.05);
-    placeBuilding('comB', -52, -128, Math.PI, 8.4, 7.2, 36.0, 1.12);
+    placeBuilding('comB', -52, -128, Math.PI, 8.4, 7.2, 36.0, 1.04);
     placeBuilding('resB', -24, -128, Math.PI, 8.2, 6.2, 28.0, 1.0);
+    placeProp(assets.tree, -38, -114, 0.9, 0.65, 3.6);
+    placeProp(assets.bench, -38, -110, 0, 0.65, 0.9);
 
-    // Block North-East
-    placeBuilding('comB', 20, -100, Math.PI / 2, 8.4, 7.2, 36.0, 0.90);
+    // (xi=3, zi=3) Mid-North East Commercial Promenade (X: 8..68, Z: -144..-84)
+    placeBuilding('comB', 20, -100, Math.PI / 2, 8.4, 7.2, 36.0, 0.88);
     placeBuilding('comA', 56, -100, -Math.PI / 2, 9.2, 6.2, 21.0, 1.0);
     placeBuilding('comA', 20, -129, Math.PI / 2, 9.2, 6.2, 21.0, 0.95);
-    placeBuilding('comB', 56, -129, -Math.PI / 2, 8.4, 7.2, 36.0, 1.05);
+    placeBuilding('comB', 56, -129, -Math.PI / 2, 8.4, 7.2, 36.0, 1.02);
     for (const pz of [-96, -110, -124, -136]) {
       placeProp(assets.tree, 33, pz, rng() * 6.28, 0.65, 3.6);
       placeProp(assets.tree, 43, pz, rng() * 6.28, 0.65, 3.6);
@@ -733,62 +942,247 @@ export class CityWorldBuilder {
     placeProp(assets.bench, 34, -103, Math.PI / 2, 0.6, 0.9);
     placeProp(assets.bench, 42, -117, -Math.PI / 2, 0.6, 0.9);
 
-    // Perimeter Skyline Framing Blocks (also destructible!)
-    const rimKinds: ('resA' | 'resB' | 'comA' | 'comB')[] = ['resA', 'resB', 'comA', 'comB'];
-    for (const rz of [22, -22, -52, -100, -128, -176]) {
-      const k1 = rimKinds[Math.abs(Math.round(rz)) % 4];
-      const k2 = rimKinds[(Math.abs(Math.round(rz)) + 2) % 4];
-      placeBuilding(k1, -98, rz, Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
-      placeBuilding(k2, -124, rz, Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
-    }
-    for (const rz of [22, -22, -52, -100, -128, -176]) {
-      const k1 = rimKinds[(Math.abs(Math.round(rz)) + 1) % 4];
-      const k2 = rimKinds[(Math.abs(Math.round(rz)) + 3) % 4];
-      placeBuilding(k1, 98, rz, -Math.PI / 2, 8.5, 7.0, 26.0, 0.85 + rng() * 0.45);
-      placeBuilding(k2, 124, rz, -Math.PI / 2, 8.5, 7.0, 30.0, 0.95 + rng() * 0.5);
-    }
-    placeBuilding('comB', -52, -176, 0, 8.4, 7.2, 36.0, 1.05);
-    placeBuilding('comA', -24, -176, 0, 9.2, 6.2, 21.0, 1.1);
-    placeBuilding('resB', -40, -200, 0, 8.2, 6.2, 28.0, 1.15);
+    // (xi=2, zi=4) NEW Core CBD West Skyscrapers (X: -68..-8, Z: -220..-160) — 26m~38m!
+    placeBuilding('comB', -52, -176, 0, 8.4, 7.2, 36.0, 0.94);       // 33.8m
+    placeBuilding('comB', -24, -176, 0, 8.4, 7.2, 36.0, 1.05);       // 37.8m
+    placeBuilding('comB', -52, -204, Math.PI, 8.4, 7.2, 36.0, 1.02); // 36.7m
+    placeBuilding('resB', -24, -204, Math.PI, 8.2, 6.2, 28.0, 1.0);  // 28.0m
+    placeProp(assets.tree, -38, -190, 0.5, 0.65, 3.6);
+    placeProp(assets.bench, -34, -190, -Math.PI / 2, 0.65, 0.9);
+    placeProp(assets.scooter, -14, -186, -Math.PI / 2, 0.45, 1.0);
 
-    // Streetlamps, Trees, Bus Stops, Scooters & Trash Bins
-    for (const rz of CITY_GRID.ROAD_ZS) {
-      for (const sx of [-58, -38, -22, 22, 38, 58, -104, 104]) {
-        placeProp(assets.streetlamp, sx, rz - 8.8, Math.PI / 2, 0.25, 6.0);
-        placeProp(assets.streetlamp, sx, rz + 8.8, -Math.PI / 2, 0.25, 6.0);
+    // (xi=3, zi=4) NEW Core CBD East Mall Boulevard Skyscrapers (X: 8..68, Z: -220..-160) — 24m~38m!
+    placeBuilding('comB', 20, -176, Math.PI / 2, 8.4, 7.2, 36.0, 1.04);  // 37.4m
+    placeBuilding('comB', 56, -176, -Math.PI / 2, 8.4, 7.2, 36.0, 0.90); // 32.4m
+    placeBuilding('comB', 20, -204, Math.PI / 2, 8.4, 7.2, 36.0, 0.96);  // 34.6m
+    placeBuilding('comB', 56, -204, -Math.PI / 2, 8.4, 7.2, 36.0, 1.06); // 38.2m
+    for (const pz of [-170, -184, -198, -212]) {
+      placeProp(assets.tree, 33, pz, rng() * 6.28, 0.65, 3.6);
+      placeProp(assets.tree, 43, pz, rng() * 6.28, 0.65, 3.6);
+    }
+    placeProp(assets.bench, 34, -178, Math.PI / 2, 0.6, 0.9);
+    placeProp(assets.bench, 42, -192, -Math.PI / 2, 0.6, 0.9);
+    placeProp(assets.bench, 34, -206, Math.PI / 2, 0.6, 0.9);
+
+    // =========================================================================
+    // B. WEST WING (xi = 1, X: -144..-84) — Old Residential -> Shops -> West CBD
+    // =========================================================================
+
+    // (xi=1, zi=1) West Old Residential Compound (Z: 8..68)
+    placeBuilding('resA', -128, 22, Math.PI, 7.6, 5.4, 19.5, 0.95);
+    placeBuilding('resA', -100, 22, Math.PI, 7.6, 5.4, 19.5, 1.02);
+    placeBuilding('resB', -128, 50, 0, 8.2, 6.2, 28.0, 0.92);
+    placeBuilding('resA', -100, 50, 0, 7.6, 5.4, 19.5, 0.96);
+    placeProp(assets.tree, -114, 36, 1.2, 0.65, 3.6);
+    placeProp(assets.bench, -114, 41, 0, 0.65, 0.9);
+    placeProp(assets.scooter, -90, 34, -Math.PI / 2, 0.45, 1.0);
+
+    // (xi=1, zi=2) West Street Shops & Community Courtyard (Z: -68..-8)
+    placeBuilding('comA', -128, -22, 0, 9.2, 6.2, 21.0, 0.94);
+    placeBuilding('resA', -100, -22, 0, 7.6, 5.4, 19.5, 1.0);
+    placeBuilding('resB', -128, -52, Math.PI, 8.2, 6.2, 28.0, 0.95);
+    placeBuilding('comA', -100, -52, Math.PI, 9.2, 6.2, 21.0, 0.98);
+    placeProp(assets.tree, -118, -37, 0.6, 0.65, 3.6);
+    placeProp(assets.tree, -108, -37, 2.3, 0.65, 3.6);
+    placeProp(assets.bench, -113, -34, 0, 0.65, 0.9);
+
+    // (xi=1, zi=3) West Commercial & Office Block (Z: -144..-84)
+    placeBuilding('comA', -128, -100, 0, 9.2, 6.2, 21.0, 1.04);
+    placeBuilding('comB', -100, -100, 0, 8.4, 7.2, 36.0, 0.80);      // 28.8m
+    placeBuilding('comB', -128, -128, Math.PI, 8.4, 7.2, 36.0, 0.92); // 33.1m
+    placeBuilding('resB', -100, -128, Math.PI, 8.2, 6.2, 28.0, 0.96); // 26.9m
+    placeProp(assets.scooter, -90, -114, -Math.PI / 2, 0.45, 1.0);
+
+    // (xi=1, zi=4) West CBD Financial Towers (Z: -220..-160) — 26m~38m!
+    placeBuilding('comB', -128, -176, 0, 8.4, 7.2, 36.0, 0.98);      // 35.3m
+    placeBuilding('comB', -100, -176, 0, 8.4, 7.2, 36.0, 0.86);      // 31.0m
+    placeBuilding('comB', -128, -204, Math.PI, 8.4, 7.2, 36.0, 1.05); // 37.8m
+    placeBuilding('comB', -100, -204, Math.PI, 8.4, 7.2, 36.0, 0.92); // 33.1m
+    placeProp(assets.tree, -114, -190, 1.7, 0.65, 3.6);
+    placeProp(assets.bench, -114, -185, 0, 0.65, 0.9);
+
+    // =========================================================================
+    // C. EAST WING (xi = 4, X: 84..144) — Residential -> Retail -> East Park -> East CBD
+    // =========================================================================
+
+    // (xi=4, zi=1) East Residential Compound (Z: 8..68)
+    placeBuilding('resA', 100, 22, Math.PI, 7.6, 5.4, 19.5, 1.0);
+    placeBuilding('resB', 128, 22, Math.PI, 8.2, 6.2, 28.0, 0.88);
+    placeBuilding('resA', 100, 50, 0, 7.6, 5.4, 19.5, 0.94);
+    placeBuilding('resB', 128, 50, 0, 8.2, 6.2, 28.0, 0.98);
+    placeProp(assets.tree, 114, 36, 0.3, 0.65, 3.6);
+    placeProp(assets.scooter, 92, 36, Math.PI / 2, 0.45, 1.0);
+
+    // (xi=4, zi=2) East Commercial Avenue & Street Shops (Z: -68..-8)
+    placeBuilding('comA', 100, -22, 0, 9.2, 6.2, 21.0, 0.96);
+    placeBuilding('comA', 128, -22, 0, 9.2, 6.2, 21.0, 1.06);
+    placeBuilding('resB', 100, -52, Math.PI, 8.2, 6.2, 28.0, 0.94);
+    placeBuilding('comB', 128, -52, Math.PI, 8.4, 7.2, 36.0, 0.78);   // 28.1m
+    placeProp(assets.bench, 114, -37, 0, 0.65, 0.9);
+    placeProp(assets.tree, 108, -37, 1.9, 0.65, 3.6);
+    placeProp(assets.tree, 120, -37, 3.4, 0.65, 3.6);
+
+    // (xi=4, zi=3) East Civic Park (X: 84..144, Z: -144..-84)
+    populatePark(114, -114);
+
+    // (xi=4, zi=4) East CBD Skyscraper Cluster (Z: -220..-160) — 26m~38m!
+    placeBuilding('comB', 100, -176, 0, 8.4, 7.2, 36.0, 0.90);       // 32.4m
+    placeBuilding('comB', 128, -176, 0, 8.4, 7.2, 36.0, 1.04);       // 37.4m
+    placeBuilding('resB', 100, -204, Math.PI, 8.2, 6.2, 28.0, 1.04); // 29.1m
+    placeBuilding('comB', 128, -204, Math.PI, 8.4, 7.2, 36.0, 0.96); // 34.6m
+    placeProp(assets.tree, 114, -190, 2.4, 0.65, 3.6);
+    placeProp(assets.scooter, 92, -188, Math.PI / 2, 0.45, 1.0);
+
+    // =========================================================================
+    // D. FAR-SOUTH RESIDENTIAL BELT (zi = 0, Z: 84..134)
+    // =========================================================================
+    const southCentersX = [-128, -100, -52, -24, 24, 52, 100, 128];
+    southCentersX.forEach((sx, idx) => {
+      const frontKind = idx % 3 === 1 ? 'comA' : 'resA';
+      const backKind = idx % 2 === 0 ? 'resB' : 'resA';
+      if (frontKind === 'comA') {
+        placeBuilding('comA', sx, 98, Math.PI, 9.2, 6.2, 21.0, 0.92 + (idx % 3) * 0.05);
+      } else {
+        placeBuilding('resA', sx, 98, Math.PI, 7.6, 5.4, 19.5, 0.94 + (idx % 3) * 0.06);
       }
-      for (const tx of [-56, 20, 56]) {
-        if (!(rz === 0 && tx < 0)) {
+      if (backKind === 'resB') {
+        placeBuilding('resB', sx, 122, 0, 8.2, 6.2, 28.0, 0.88 + (idx % 2) * 0.08);
+      } else {
+        placeBuilding('resA', sx, 122, 0, 7.6, 5.4, 19.5, 0.96);
+      }
+    });
+
+    // =========================================================================
+    // E. FAR-NORTH SKYLINE BELT (zi = 5, Z: -294..-236, flanking Xintiandi Mall!)
+    // =========================================================================
+    // (xi=1, zi=5) NW Skyline Towers
+    placeBuilding('comB', -128, -252, 0, 8.4, 7.2, 36.0, 0.98);      // 35.3m
+    placeBuilding('comB', -100, -252, 0, 8.4, 7.2, 36.0, 1.05);      // 37.8m
+    placeBuilding('resB', -114, -278, 0, 8.2, 6.2, 28.0, 1.04);      // 29.1m
+    // (xi=2, zi=5) North-Central West Towers (next to Mall!)
+    placeBuilding('comB', -52, -252, 0, 8.4, 7.2, 36.0, 1.06);       // 38.2m
+    placeBuilding('comA', -24, -252, 0, 9.2, 6.2, 21.0, 1.08);       // 22.7m
+    placeBuilding('comB', -38, -278, 0, 8.4, 7.2, 36.0, 0.95);       // 34.2m
+    // (xi=4, zi=5) North-East Towers (east of Mall!)
+    placeBuilding('comB', 100, -252, 0, 8.4, 7.2, 36.0, 1.02);       // 36.7m
+    placeBuilding('comB', 128, -252, 0, 8.4, 7.2, 36.0, 0.92);       // 33.1m
+    placeBuilding('resB', 114, -278, 0, 8.2, 6.2, 28.0, 1.05);       // 29.4m
+
+    // =========================================================================
+    // F. OUTER WEST & EAST PERIMETER SKYLINE (xi = 0 & xi = 5, also destructible!)
+    // =========================================================================
+    const rimKinds: ('resA' | 'resB' | 'comA' | 'comB')[] = ['resA', 'resB', 'comA', 'comB'];
+    const rimZs = [102, 50, 22, -22, -52, -100, -128, -176, -204, -252];
+    for (let i = 0; i < rimZs.length; i++) {
+      const rz = rimZs[i];
+      const isNorth = rz <= -150;
+      const kW1 = isNorth ? (i % 2 === 0 ? 'comB' : 'resB') : rimKinds[i % 4];
+      const kW2 = isNorth ? 'comB' : rimKinds[(i + 2) % 4];
+      const kE1 = isNorth ? (i % 2 === 0 ? 'comB' : 'comA') : rimKinds[(i + 1) % 4];
+      const kE2 = isNorth ? 'comB' : rimKinds[(i + 3) % 4];
+
+      const hFor = (k: 'resA' | 'resB' | 'comA' | 'comB') =>
+        k === 'comB' ? 36.0 : k === 'resB' ? 28.0 : k === 'comA' ? 21.0 : 19.5;
+
+      placeBuilding(kW1, -176, rz, Math.PI / 2, 8.4, 6.8, hFor(kW1), 0.85 + rng() * 0.22);
+      placeBuilding(kW2, -200, rz, Math.PI / 2, 8.4, 6.8, hFor(kW2), 0.90 + rng() * 0.22);
+      placeBuilding(kE1, 176, rz, -Math.PI / 2, 8.4, 6.8, hFor(kE1), 0.85 + rng() * 0.22);
+      placeBuilding(kE2, 200, rz, -Math.PI / 2, 8.4, 6.8, hFor(kE2), 0.90 + rng() * 0.22);
+    }
+
+    // =========================================================================
+    // G. STREETLAMPS, TREES, BUS STOPS, SHARED E-SCOOTERS & TRASH BINS (5x5 Grid)
+    // =========================================================================
+    const M = CITY_GRID.MALL;
+    const lampXs = [-180, -130, -98, -56, -22, 22, 56, 98, 130, 180];
+    const treeXs = [-132, -96, -58, 20, 56, 96, 132];
+
+    for (const rz of CITY_GRID.ROAD_ZS) {
+      for (const sx of lampXs) {
+        // Keep Home front exit & Mall main entrance clear
+        const nearHomeFront = rz === 0 && sx >= -52 && sx <= -36;
+        const nearMallFront = rz === -228 && sx >= M.minX && sx <= M.maxX;
+        if (!nearHomeFront) {
+          placeProp(assets.streetlamp, sx, rz + 8.8, -Math.PI / 2, 0.25, 6.0);
+        }
+        if (!nearMallFront) {
+          placeProp(assets.streetlamp, sx, rz - 8.8, Math.PI / 2, 0.25, 6.0);
+        }
+      }
+      for (const tx of treeXs) {
+        const blocksHome = rz === 0 && tx >= -60 && tx <= -10;
+        const blocksMall = rz === -228 && tx >= M.minX - 2 && tx <= M.maxX + 2;
+        if (!blocksHome) {
           placeProp(assets.tree, tx, rz + 10.2, rng() * 6.28, 0.65, 3.8, 0.92);
         }
-        if (!(rz === -152 && tx > 15 && tx < 65)) {
+        if (!blocksMall) {
           placeProp(assets.tree, tx, rz - 10.2, rng() * 6.28, 0.65, 3.8, 0.92);
         }
       }
     }
 
+    const lampZs = [104, 52, 24, -24, -52, -100, -128, -176, -204, -252];
     for (const rx of CITY_GRID.ROAD_XS) {
-      for (const sz of [-24, -48, -102, -126]) {
+      for (const sz of lampZs) {
         placeProp(assets.streetlamp, rx - 8.8, sz, 0, 0.25, 6.0);
         placeProp(assets.streetlamp, rx + 8.8, sz, Math.PI, 0.25, 6.0);
       }
     }
 
-    placeProp(assets.busStop, -32, -10.5, 0, 1.6, 2.7);
-    placeProp(assets.busStop, 34, -86.5, 0, 1.6, 2.7);
-    placeProp(assets.busStop, -34, -65.5, Math.PI, 1.6, 2.7);
-    placeProp(assets.busStop, 10.5, -42, Math.PI / 2, 1.6, 2.7);
-    placeProp(assets.busStop, -10.5, -112, -Math.PI / 2, 1.6, 2.7);
+    // Bus Stops across the 5x5 network
+    const busStops: [number, number, number][] = [
+      [-32, -10.5, 0],
+      [-114, -10.5, 0],
+      [114, -10.5, 0],
+      [34, -86.5, 0],
+      [-34, -65.5, Math.PI],
+      [10.5, -42, Math.PI / 2],
+      [-10.5, -112, -Math.PI / 2],
+      [-34, -162.5, 0],
+      [34, -162.5, 0],
+      [86.5, -186, Math.PI / 2],
+      [-86.5, -186, -Math.PI / 2],
+      [24, -238.5, 0],
+    ];
+    for (const [bx, bz, brot] of busStops) {
+      placeProp(assets.busStop, bx, bz, brot, 1.6, 2.7);
+    }
 
-    placeProp(assets.scooter, -34.5, 11.4, Math.PI * 0.82, 0.45, 1.0);
-    placeProp(assets.scooter, 12.2, -13.5, 0.2, 0.45, 1.0);
-    placeProp(assets.scooter, 26.5, -163.2, -0.3, 0.45, 1.0);
-    placeProp(assets.scooter, 28.0, -163.2, -0.1, 0.45, 1.0);
+    // Shared E-Scooters (共享电瓶车) parked neatly near residential gates, parks, CBD & Mall
+    const scooters: [number, number, number][] = [
+      [-34.5, 11.4, Math.PI * 0.82],
+      [12.2, -13.5, 0.2],
+      [13.6, -13.5, 0.15],
+      [-88.5, 11.6, Math.PI * 0.9],
+      [-87.0, 11.6, Math.PI * 0.85],
+      [88.5, -88.2, 0.25],
+      [90.0, -88.2, 0.1],
+      [-12.2, -164.0, -0.2],
+      [12.2, -164.0, 0.2],
+      [26.5, M.maxZ + 2.8, -0.3],
+      [28.0, M.maxZ + 2.8, -0.1],
+      [56.5, M.maxZ + 2.8, 0.25],
+    ];
+    for (const [sx, sz, srot] of scooters) {
+      placeProp(assets.scooter, sx, sz, srot, 0.45, 1.0);
+    }
 
-    placeProp(assets.trashBin, -13.2, 11.5, Math.PI, 0.45, 1.1);
-    placeProp(assets.trashBin, 11.5, -11.5, 0, 0.45, 1.1);
-    placeProp(assets.trashBin, 35.5, -163.8, 0, 0.45, 1.1);
-    placeProp(assets.trashBin, 49.0, -163.8, 0, 0.45, 1.1);
+    // Street Trash Bins (垃圾桶)
+    const bins: [number, number, number][] = [
+      [-13.2, 11.5, Math.PI],
+      [11.5, -11.5, 0],
+      [-86.8, -11.5, 0],
+      [86.8, -11.5, 0],
+      [-11.5, -87.5, 0],
+      [11.5, -163.5, 0],
+      [86.8, -163.5, 0],
+      [-86.8, -163.5, 0],
+      [35.5, M.maxZ + 2.2, 0],
+      [49.0, M.maxZ + 2.2, 0],
+    ];
+    for (const [tx, tz, trot] of bins) {
+      placeProp(assets.trashBin, tx, tz, trot, 0.45, 1.1);
+    }
 
     // --- 8. Dynamic State Helpers ---
     const openWall = (wall: OpenableWall): boolean => {
@@ -837,7 +1231,6 @@ export class CityWorldBuilder {
 
     // --- 9. Spatial Query Functions ---
     const H = CITY_GRID.HOME;
-    const M = CITY_GRID.MALL;
 
     const getGroundHeight = (x: number, z: number, refY: number): number => {
       if (x >= H.minX && x <= H.maxX && z >= H.minZ && z <= H.maxZ) {
@@ -1287,7 +1680,11 @@ export class CityWorldBuilder {
     const midY = M.floorY + h * 0.5;
     const wallT = 0.45;
 
-    const mStone = track(new THREE.MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.65 }));
+    const atriumZ = M.maxZ - 7;
+    const arcadeWallZ = M.arcadeMaxZ;
+    const arcadeCenterZ = M.maxZ - 25;
+
+    const mStone = track(new THREE.MeshStandardMaterial({ color: 0xe0dbd1, roughness: 0.68 }));
     const mAccent = track(new THREE.MeshStandardMaterial({ color: 0x263142, roughness: 0.45, metalness: 0.35 }));
     const mGlass = track(
       new THREE.MeshStandardMaterial({
@@ -1303,7 +1700,7 @@ export class CityWorldBuilder {
       new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x38bdf8,
-        emissiveIntensity: 1.6,
+        emissiveIntensity: 1.4,
         roughness: 0.2,
       })
     );
@@ -1311,7 +1708,7 @@ export class CityWorldBuilder {
       new THREE.MeshStandardMaterial({
         color: 0xf472b6,
         emissive: 0xf472b6,
-        emissiveIntensity: 1.5,
+        emissiveIntensity: 1.35,
         roughness: 0.2,
       })
     );
@@ -1319,15 +1716,15 @@ export class CityWorldBuilder {
     const mTile = track(mallTileTex.clone());
     mTile.needsUpdate = true;
     mTile.repeat.set(14, 6);
-    const matMallFloor = track(new THREE.MeshStandardMaterial({ map: mTile, roughness: 0.36 }));
+    const matMallFloor = track(new THREE.MeshStandardMaterial({ map: mTile, roughness: 0.38 }));
 
     const aTile = track(arcadeCarpetTex.clone());
     aTile.needsUpdate = true;
     aTile.repeat.set(11, 7);
     const matArcadeFloor = track(new THREE.MeshStandardMaterial({ map: aTile, roughness: 0.78 }));
 
-    addBox(cx, M.floorY - 0.04, -173, w, 0.12, 14, matMallFloor, false, false, false);
-    addBox(cx, M.floorY - 0.04, -191, w, 0.12, 22, matArcadeFloor, false, false, false);
+    addBox(cx, M.floorY - 0.04, atriumZ, w, 0.12, 14, matMallFloor, false, false, false);
+    addBox(cx, M.floorY - 0.04, arcadeCenterZ, w, 0.12, 22, matArcadeFloor, false, false, false);
 
     addBox(cx, M.roofY + 0.3, cz, w + 1.0, 0.6, d + 1.0, mAccent, true, true, false);
     addBox(cx, M.roofY + 1.6, M.maxZ + 0.1, w - 4, 2.2, 0.6, mStone, false, false, false);
@@ -1352,61 +1749,61 @@ export class CityWorldBuilder {
     group.add(mallSign);
 
     for (const colX of [28, 36, 48, 56]) {
-      addBox(colX, midY, -173, 1.0, h, 1.0, mStone, true, true, true);
+      addBox(colX, midY, atriumZ, 1.0, h, 1.0, mStone, true, true, true);
     }
     const atriumLight = new THREE.PointLight(0xfff6e8, 36, 32, 1.3);
-    atriumLight.position.set(cx, M.roofY - 1.2, -172);
+    atriumLight.position.set(cx, M.roofY - 1.2, M.maxZ - 6);
     group.add(atriumLight);
 
-    addBox(26.5, midY, -180, 17, h, 0.4, mArcadeWall, true, true, true);
-    addBox(57.5, midY, -180, 17, h, 0.4, mArcadeWall, true, true, true);
-    addBox(cx, 7.8, -180, 14, 6.4, 0.45, mArcadeWall, false, true, false);
-    addBox(cx, 4.75, -179.7, 14.2, 0.16, 0.25, mNeonCyan, false, false, false);
+    addBox(26.5, midY, arcadeWallZ, 17, h, 0.4, mArcadeWall, true, true, true);
+    addBox(57.5, midY, arcadeWallZ, 17, h, 0.4, mArcadeWall, true, true, true);
+    addBox(cx, 7.8, arcadeWallZ, 14, 6.4, 0.45, mArcadeWall, false, true, false);
+    addBox(cx, 4.75, arcadeWallZ + 0.3, 14.2, 0.16, 0.25, mNeonCyan, false, false, false);
 
     const arcSignTex = track(createSignTexture('星河电玩城', 'ARCADE · 舞萌 DX 专区', '#0f172a', '#38bdf8', '#f472b6', 512, 140));
     const arcSign = new THREE.Mesh(
       track(new THREE.PlaneGeometry(8.5, 2.2)),
       track(new THREE.MeshBasicMaterial({ map: arcSignTex }))
     );
-    arcSign.position.set(cx, 6.1, -179.7);
+    arcSign.position.set(cx, 6.1, arcadeWallZ + 0.3);
     group.add(arcSign);
 
-    addBox(32, M.roofY - 0.3, -191, 0.25, 0.15, 18, mNeonPink, false, false, false);
-    addBox(52, M.roofY - 0.3, -191, 0.25, 0.15, 18, mNeonCyan, false, false, false);
+    addBox(32, M.roofY - 0.3, arcadeCenterZ, 0.25, 0.15, 18, mNeonPink, false, false, false);
+    addBox(52, M.roofY - 0.3, arcadeCenterZ, 0.25, 0.15, 18, mNeonCyan, false, false, false);
 
     const arcLight1 = new THREE.PointLight(0x7dd3fc, 28, 28, 1.4);
-    arcLight1.position.set(42, 6.5, -194);
+    arcLight1.position.set(42, 6.5, M.maxZ - 28);
     group.add(arcLight1);
     const arcLight2 = new THREE.PointLight(0xf9a8d4, 18, 24, 1.5);
-    arcLight2.position.set(30, 5.5, -188);
+    arcLight2.position.set(30, 5.5, M.maxZ - 22);
     group.add(arcLight2);
 
     for (let i = 0; i < 3; i++) {
       const claw = assets.arcadeClaw.clone(true);
-      claw.position.set(22.2, M.floorY, -183.5 - i * 2.2);
+      claw.position.set(22.2, M.floorY, arcadeWallZ - 3.5 - i * 2.2);
       claw.rotation.y = Math.PI / 2;
       group.add(claw);
-      addBox(22.2, M.floorY + 1.0, -183.5 - i * 2.2, 1.1, 2.0, 1.1, mArcadeWall, true, false, true).visible = false;
+      addBox(22.2, M.floorY + 1.0, arcadeWallZ - 3.5 - i * 2.2, 1.1, 2.0, 1.1, mArcadeWall, true, false, true).visible = false;
 
       const racer = assets.arcadeRacer.clone(true);
-      racer.position.set(22.8, M.floorY, -191.5 - i * 2.8);
+      racer.position.set(22.8, M.floorY, arcadeWallZ - 11.5 - i * 2.8);
       racer.rotation.y = Math.PI / 2;
       group.add(racer);
-      addBox(22.8, M.floorY + 0.9, -191.5 - i * 2.8, 2.2, 1.8, 1.2, mArcadeWall, true, false, true).visible = false;
+      addBox(22.8, M.floorY + 0.9, arcadeWallZ - 11.5 - i * 2.8, 2.2, 1.8, 1.2, mArcadeWall, true, false, true).visible = false;
     }
 
     for (let i = 0; i < 3; i++) {
       const claw = assets.arcadeClaw.clone(true);
-      claw.position.set(61.8, M.floorY, -183.5 - i * 2.2);
+      claw.position.set(61.8, M.floorY, arcadeWallZ - 3.5 - i * 2.2);
       claw.rotation.y = -Math.PI / 2;
       group.add(claw);
-      addBox(61.8, M.floorY + 1.0, -183.5 - i * 2.2, 1.1, 2.0, 1.1, mArcadeWall, true, false, true).visible = false;
+      addBox(61.8, M.floorY + 1.0, arcadeWallZ - 3.5 - i * 2.2, 1.1, 2.0, 1.1, mArcadeWall, true, false, true).visible = false;
 
       const rhy = assets.arcadeRhythm.clone(true);
-      rhy.position.set(61.4, M.floorY, -191.5 - i * 2.6);
+      rhy.position.set(61.4, M.floorY, arcadeWallZ - 11.5 - i * 2.6);
       rhy.rotation.y = -Math.PI / 2;
       group.add(rhy);
-      addBox(61.4, M.floorY + 1.0, -191.5 - i * 2.6, 1.3, 2.0, 1.4, mArcadeWall, true, false, true).visible = false;
+      addBox(61.4, M.floorY + 1.0, arcadeWallZ - 11.5 - i * 2.6, 1.3, 2.0, 1.4, mArcadeWall, true, false, true).visible = false;
     }
 
     const maiSignTex = track(createSignTexture('maimai DX', '投币出勤 · 2 币 / 局', '#0c4a6e', '#ffffff', '#38bdf8', 512, 128));
@@ -1414,7 +1811,7 @@ export class CityWorldBuilder {
       track(new THREE.PlaneGeometry(14.5, 2.1)),
       track(new THREE.MeshBasicMaterial({ map: maiSignTex }))
     );
-    maiBanner.position.set(42.0, 4.35, -201.4);
+    maiBanner.position.set(42.0, 4.35, M.minZ + 0.6);
     group.add(maiBanner);
 
     const padRingGeo = track(new THREE.RingGeometry(0.65, 0.88, 24));

@@ -735,6 +735,8 @@ export class MaggotPhysicsSystem {
             const sx = playerPos.x + Math.cos(ang) * r;
             const sz = playerPos.z + Math.sin(ang) * r;
 
+            const B = CITY_GRID.PLAYABLE_BOUNDS;
+            if (sx < B.minX + 1.0 || sx > B.maxX - 1.0 || sz < B.minZ + 1.0 || sz > B.maxZ - 1.0) continue;
             if (Math.hypot(sx - predX, sz - predZ) < (attempt < 8 ? 3.0 : 2.3)) continue;
             if (world.isMaggotSpawnBlocked(sx, sz, playerPos.y)) continue;
 
@@ -796,7 +798,10 @@ export class MaggotPhysicsSystem {
       const dx = playerPos.x - bp.x;
       const dz = playerPos.z - bp.z;
       const distSq = dx * dx + dz * dz;
-      if (distSq > 38 * 38 || bp.y < -5) {
+      const B = CITY_GRID.PLAYABLE_BOUNDS;
+      const outOfBounds =
+        bp.x < B.minX - 6 || bp.x > B.maxX + 6 || bp.z < B.minZ - 6 || bp.z > B.maxZ + 6;
+      if (distSq > 44 * 44 || bp.y < -5 || outOfBounds) {
         m.alive = false;
         if (m.bodyInWorld) {
           this.physWorld.removeBody(m.body);

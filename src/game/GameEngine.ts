@@ -180,7 +180,7 @@ export class GameEngine {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.Fog(0xdce6f0, 75, 265);
+    this.scene.fog = new THREE.Fog(0xdce6f0, 110, 420);
 
     // Indie-grade studio IBL via PMREM RoomEnvironment so clearcoat, glass, metal & wet cuticles pop!
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -193,7 +193,7 @@ export class GameEngine {
       uTop: { value: new THREE.Color(0x5c9ce6) },
       uBottom: { value: new THREE.Color(0xe6eff8) },
     };
-    const skyGeo = new THREE.SphereGeometry(330, 24, 16);
+    const skyGeo = new THREE.SphereGeometry(620, 28, 18);
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -224,7 +224,7 @@ export class GameEngine {
     this.skyDome = new THREE.Mesh(skyGeo, skyMat);
     this.scene.add(this.skyDome);
 
-    this.camera = new THREE.PerspectiveCamera(62, container.clientWidth / container.clientHeight, 0.12, 430);
+    this.camera = new THREE.PerspectiveCamera(62, container.clientWidth / container.clientHeight, 0.12, 760);
 
     this.hemiLight = new THREE.HemisphereLight(0xcce4ff, 0x625e58, 1.0);
     this.scene.add(this.hemiLight);
@@ -233,14 +233,14 @@ export class GameEngine {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 160;
-    const d = 48;
+    this.sunLight.shadow.camera.far = 260;
+    const d = 76;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0004;
-    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
@@ -1121,21 +1121,24 @@ export class GameEngine {
   }
 
   private getObjectiveInfo(): { text: string; target: THREE.Vector3 } {
+    const H = CITY_GRID.HOME;
+    const M = CITY_GRID.MALL;
+    const mallCenterX = (M.minX + M.maxX) * 0.5;
     if (this.stage === 'wake_up') {
       return {
         text: '起床下楼出门',
-        target: new THREE.Vector3(-44, 0.16, 13.5),
+        target: new THREE.Vector3((H.minX + H.maxX) * 0.5, H.floor1Y, H.minZ - 0.5),
       };
     }
     if (this.stage === 'chaos_commute') {
       return {
         text: '去新天地广场',
-        target: new THREE.Vector3(42, 0.16, -166),
+        target: new THREE.Vector3(mallCenterX, M.floorY, M.maxZ),
       };
     }
     return {
       text: '进机厅找台舞萌上机',
-      target: new THREE.Vector3(42, 0.16, -196),
+      target: new THREE.Vector3(mallCenterX, M.floorY, M.minZ + 6),
     };
   }
 
@@ -1203,77 +1206,95 @@ export class GameEngine {
     const ctx = this.minimapCtx;
     const size = this.minimapCanvas.width;
     const half = size * 0.5;
-    const scale = 1.1;
+    const B = CITY_GRID.PLAYABLE_BOUNDS;
+    const pad = 8;
+    const spanX = B.maxX - B.minX;
+    const spanZ = B.maxZ - B.minZ;
+    const scale = (size - pad * 2) / Math.max(spanX, spanZ);
+    const mapCx = (B.minX + B.maxX) * 0.5;
+    const mapCz = (B.minZ + B.maxZ) * 0.5;
     const px = this.player.position.x;
     const pz = this.player.position.z;
 
-    const toX = (wx: number) => half + (wx - px) * scale;
-    const toY = (wz: number) => half + (wz - pz) * scale;
+    const toX = (wx: number) => half + (wx - mapCx) * scale;
+    const toY = (wz: number) => half + (wz - mapCz) * scale;
 
     ctx.clearRect(0, 0, size, size);
-    ctx.fillStyle = '#14171f';
+    ctx.fillStyle = '#12151c';
     ctx.fillRect(0, 0, size, size);
 
-    // Roads
-    ctx.fillStyle = '#2d333d';
-    const rw = CITY_GRID.ROAD_HALF_W * 2 * scale;
+    const bLeft = toX(B.minX);
+    const bRight = toX(B.maxX);
+    const bTop = toY(B.minZ);
+    const bBot = toY(B.maxZ);
+    ctx.fillStyle = '#181c26';
+    ctx.fillRect(bLeft, bTop, bRight - bLeft, bBot - bTop);
+
+    // Full 5x5 Road Network
+    ctx.fillStyle = '#313845';
+    const rw = Math.max(3.5, CITY_GRID.ROAD_HALF_W * 2 * scale);
     for (const rx of CITY_GRID.ROAD_XS) {
-      ctx.fillRect(toX(rx) - rw * 0.5, 0, rw, size);
+      ctx.fillRect(toX(rx) - rw * 0.5, bTop, rw, bBot - bTop);
     }
     for (const rz of CITY_GRID.ROAD_ZS) {
-      ctx.fillRect(0, toY(rz) - rw * 0.5, size, rw);
+      ctx.fillRect(bLeft, toY(rz) - rw * 0.5, bRight - bLeft, rw);
     }
 
     // Blocks & Destructible Buildings
     for (const b of this.world.minimapBlocks) {
       const x = toX(b.minX);
       const y = toY(b.minZ);
-      const w = (b.maxX - b.minX) * scale;
-      const h = (b.maxZ - b.minZ) * scale;
+      const w = Math.max(1.5, (b.maxX - b.minX) * scale);
+      const h = Math.max(1.5, (b.maxZ - b.minZ) * scale);
       if (x + w < 0 || x > size || y + h < 0 || y > size) continue;
       if (b.destroyed) {
-        ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.45)';
         ctx.lineWidth = 1;
         ctx.strokeRect(x, y, w, h);
         continue;
       }
-      if (b.kind === 'park') ctx.fillStyle = '#244d33';
-      else if (b.kind === 'home') ctx.fillStyle = '#c48a54';
-      else if (b.kind === 'plaza') ctx.fillStyle = '#5c4d2e';
+      if (b.kind === 'park') ctx.fillStyle = '#254f34';
+      else if (b.kind === 'home') ctx.fillStyle = '#d99552';
+      else if (b.kind === 'plaza') ctx.fillStyle = '#5c4e32';
       else if (b.kind === 'mall') ctx.fillStyle = '#2563eb';
-      else ctx.fillStyle = '#28303d';
+      else ctx.fillStyle = '#2b3443';
       ctx.fillRect(x, y, w, h);
     }
 
-    // Giant Building Maggots (huge glowing amber-purple blobs!)
+    // Playable city boundary frame
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(bLeft, bTop, bRight - bLeft, bBot - bTop);
+
+    // Giant Building Maggots
     for (const gm of this.chaos.getGiantMaggots()) {
       const gx = toX(gm.x);
       const gy = toY(gm.z);
-      if (gx < -10 || gx > size + 10 || gy < -10 || gy > size + 10) continue;
+      if (gx < -6 || gx > size + 6 || gy < -6 || gy > size + 6) continue;
       ctx.beginPath();
-      ctx.arc(gx, gy, 5.2, 0, Math.PI * 2);
+      ctx.arc(gx, gy, 4.2, 0, Math.PI * 2);
       ctx.fillStyle = '#d97706';
       ctx.fill();
       ctx.strokeStyle = '#fef08a';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
     }
 
-    // Summoned Stoves (cyan-orange squares)
+    // Summoned Stoves
     for (const st of this.chaos.getStoves()) {
       const sx = toX(st.x);
       const sy = toY(st.z);
       if (sx < 0 || sx > size || sy < 0 || sy > size) continue;
       ctx.fillStyle = st.cooking ? '#f97316' : '#38bdf8';
-      ctx.fillRect(sx - 3, sy - 3, 6, 6);
+      ctx.fillRect(sx - 2.2, sy - 2.2, 4.4, 4.4);
     }
 
-    // Cooked Maggot Meat (gleaming gold diamonds!)
+    // Cooked Maggot Meat
     for (const m of this.chaos.getMeats()) {
       const mx = toX(m.x);
       const my = toY(m.z);
       if (mx < 0 || mx > size || my < 0 || my > size) continue;
-      const r = m.kind === 'giant' ? 5.5 : 3.2;
+      const r = m.kind === 'giant' ? 4.2 : 2.4;
       ctx.fillStyle = m.kind === 'giant' ? '#fde047' : '#fb923c';
       ctx.beginPath();
       ctx.moveTo(mx, my - r);
@@ -1284,7 +1305,7 @@ export class GameEngine {
       ctx.fill();
     }
 
-    // Live Vehicles (white dots for cars, pulsing RED squares for active Transformers!)
+    // Live Vehicles
     for (const v of this.traffic.getVehicles()) {
       if (v.mode === 'wrecked') continue;
       const vx = toX(v.x);
@@ -1292,50 +1313,64 @@ export class GameEngine {
       if (vx < 0 || vx > size || vy < 0 || vy > size) continue;
       if (v.mode === 'transformer' || v.mode === 'transforming_to_bot') {
         ctx.fillStyle = '#ef4444';
-        ctx.fillRect(vx - 3, vy - 3, 6, 6);
+        ctx.fillRect(vx - 2.4, vy - 2.4, 4.8, 4.8);
       } else {
-        ctx.fillStyle = v.mode === 'fleeing_car' ? '#facc15' : '#e2e8f0';
-        ctx.fillRect(vx - 1.5, vy - 1.5, 3, 3);
+        ctx.fillStyle = v.mode === 'fleeing_car' ? '#facc15' : '#cbd5e1';
+        ctx.fillRect(vx - 1.1, vy - 1.1, 2.2, 2.2);
       }
     }
 
+    // Home & Mall Landmark Labels
+    const H = CITY_GRID.HOME;
+    const M = CITY_GRID.MALL;
+    ctx.font = '700 9px "Noto Sans SC", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const hx = toX((H.minX + H.maxX) * 0.5);
+    const hy = toY((H.minZ + H.maxZ) * 0.5);
+    ctx.fillStyle = '#fff7ed';
+    ctx.fillText('家', hx, hy);
+
+    const mxLbl = toX((M.minX + M.maxX) * 0.5);
+    const myLbl = toY((M.minZ + M.maxZ) * 0.5);
+    ctx.fillStyle = '#eff6ff';
+    ctx.fillText('舞萌', mxLbl, myLbl);
+
     // Objective Marker
     const obj = this.getObjectiveInfo();
-    let tx = toX(obj.target.x);
-    let ty = toY(obj.target.z);
-    const dx = tx - half;
-    const dy = ty - half;
-    const d = Math.hypot(dx, dy);
-    const maxR = half - 10;
-    if (d > maxR) {
-      tx = half + (dx / d) * maxR;
-      ty = half + (dy / d) * maxR;
-    }
+    const tx = Math.max(8, Math.min(size - 8, toX(obj.target.x)));
+    const ty = Math.max(8, Math.min(size - 8, toY(obj.target.z)));
     ctx.beginPath();
-    ctx.arc(tx, ty, 4.8, 0, Math.PI * 2);
+    ctx.arc(tx, ty, 4.0, 0, Math.PI * 2);
     ctx.fillStyle = this.stage === 'wake_up' ? '#f59e0b' : '#38bdf8';
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 1.6;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
-    // Player Arrow (DIVINE GOLD when Giant Maggot!)
+    // Player Arrow
+    const plx = Math.max(6, Math.min(size - 6, toX(px)));
+    const ply = Math.max(6, Math.min(size - 6, toY(pz)));
     ctx.save();
-    ctx.translate(half, half);
+    ctx.translate(plx, ply);
     ctx.rotate(-this.camYaw);
     ctx.beginPath();
-    ctx.moveTo(0, -7.5);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-5.5, 6);
+    ctx.moveTo(0, -6.5);
+    ctx.lineTo(4.6, 5.2);
+    ctx.lineTo(0, 2.4);
+    ctx.lineTo(-4.6, 5.2);
     ctx.closePath();
     ctx.fillStyle = this.player.isGiantMaggot ? '#fde047' : '#ffffff';
     ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1;
+    ctx.stroke();
     ctx.restore();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.65)';
-    ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(255,255,255,0.72)';
+    ctx.font = '700 9px ui-monospace, monospace';
     ctx.textAlign = 'center';
-    ctx.fillText('N', half, 12);
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillText('N', half, 11);
   }
 }
