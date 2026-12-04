@@ -117,32 +117,67 @@ export class PlayerController {
 
   private buildFlamethrowerMesh(): { grp: THREE.Group; pilot: THREE.Mesh } {
     const grp = new THREE.Group();
-    const mSteel = new THREE.MeshStandardMaterial({ color: 0x2a2e35, metalness: 0.78, roughness: 0.32 });
-    const mRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.25, roughness: 0.38 });
-    const mBrass = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.85, roughness: 0.22 });
+    const mSteel = new THREE.MeshStandardMaterial({ color: 0x252a32, metalness: 0.82, roughness: 0.28 });
+    const mDark = new THREE.MeshStandardMaterial({ color: 0x14171c, metalness: 0.35, roughness: 0.65 });
+    const mRed = new THREE.MeshStandardMaterial({ color: 0xdc2626, metalness: 0.28, roughness: 0.30 });
+    const mBrass = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.88, roughness: 0.20 });
+    const mDial = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.2 });
 
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.075, 0.92, 12), mSteel);
+    // Main receiver & tapered heavy barrel
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.15, 0.34), mSteel);
+    receiver.position.set(0, 0, 0.05);
+    grp.add(receiver);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.072, 0.86, 16), mSteel);
     barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 0, 0.36);
+    barrel.position.set(0, 0.01, 0.44);
     grp.add(barrel);
 
-    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.32, 12), mBrass);
+    // Brass heat-shield shroud + cooling collar rings
+    const shroud = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.30, 16), mBrass);
     shroud.rotation.x = Math.PI / 2;
-    shroud.position.set(0, 0, 0.72);
+    shroud.position.set(0, 0.01, 0.72);
     grp.add(shroud);
 
-    const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.42, 12), mRed);
-    canister.position.set(0, -0.15, 0.14);
-    grp.add(canister);
+    for (const cz of [0.34, 0.46, 0.58]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.074, 0.014, 8, 16), mBrass);
+      ring.position.set(0, 0.01, cz);
+      grp.add(ring);
+    }
+
+    // Twin underslung pressurized red propane canisters + brass valve + gauge
+    for (const sx of [-0.068, 0.068]) {
+      const canister = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.068, 0.42, 14), mRed);
+      canister.position.set(sx, -0.14, 0.18);
+      grp.add(canister);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.071, 0.071, 0.045, 14), mBrass);
+      band.position.set(sx, -0.14, 0.18);
+      grp.add(band);
+    }
+
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.20, 0.085), mDark);
+    grip.position.set(0, -0.14, -0.06);
+    grip.rotation.x = 0.28;
+    grp.add(grip);
+
+    const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.03, 14), mDial);
+    gauge.position.set(0.075, 0.07, 0.08);
+    gauge.rotation.z = Math.PI / 2;
+    grp.add(gauge);
+
+    // Igniter bracket & glowing blue plasma pilot flame
+    const igniter = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.12, 8), mBrass);
+    igniter.position.set(0, 0.06, 0.88);
+    grp.add(igniter);
 
     const pilot = new THREE.Mesh(
-      new THREE.ConeGeometry(0.045, 0.16, 8),
+      new THREE.ConeGeometry(0.042, 0.16, 10),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
     );
-    pilot.position.set(0, 0.08, 0.9);
+    pilot.position.set(0, 0.10, 0.91);
     grp.add(pilot);
 
-    this.flameNozzleTip.position.set(0, 0, 0.96);
+    this.flameNozzleTip.position.set(0, 0.01, 0.96);
     grp.add(this.flameNozzleTip);
 
     return { grp, pilot };
@@ -212,17 +247,32 @@ export class PlayerController {
           seg.add(glint);
         }
 
-        // Tiny Iconic Sleeping Nightcap perched hilariously on top of the Giant Maggot's head!
-        const capMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.75 });
-        const pomMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.9 });
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.28, 0.65, 12), capMat);
-        cap.position.set(0, 0.66, -0.05);
+        // Plush Iconic Sleeping Nightcap + Sacred Golden Halo perched on the Giant Maggot's head!
+        const capMat = new THREE.MeshStandardMaterial({ color: 0x5688c7, roughness: 0.78 });
+        const pomMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.92 });
+        const haloMat = new THREE.MeshStandardMaterial({
+          color: 0xfde047,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 1.4,
+          roughness: 0.2,
+          metalness: 0.7,
+        });
+        const brim = new THREE.Mesh(new THREE.TorusGeometry(0.26, 0.065, 10, 20), pomMat);
+        brim.rotation.x = Math.PI / 2 - 0.35;
+        brim.position.set(0, 0.44, 0.05);
+        seg.add(brim);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.27, 0.68, 16), capMat);
+        cap.position.set(0, 0.68, -0.05);
         cap.rotation.x = -0.35;
         seg.add(cap);
         const pom = new THREE.Mesh(sphereGeo, pomMat);
-        pom.scale.setScalar(0.14);
-        pom.position.set(0, 0.96, -0.22);
+        pom.scale.setScalar(0.16);
+        pom.position.set(0, 0.99, -0.22);
         seg.add(pom);
+        const halo = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.038, 10, 28), haloMat);
+        halo.rotation.x = Math.PI / 2;
+        halo.position.set(0, 1.18, -0.02);
+        seg.add(halo);
       }
     }
 

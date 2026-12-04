@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { AssetLoader, type LoadedAssets } from './AssetLoader';
 import { AudioSynth } from './AudioSynth';
 import { ChaosSystem, type CookingStove, type MaggotMeat } from './ChaosSystem';
@@ -181,6 +182,13 @@ export class GameEngine {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(0xdce6f0, 75, 265);
 
+    // Indie-grade studio IBL via PMREM RoomEnvironment so clearcoat, glass, metal & wet cuticles pop!
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environment = envTex;
+    this.scene.environmentIntensity = 0.62;
+    pmrem.dispose();
+
     this.skyUniforms = {
       uTop: { value: new THREE.Color(0x5c9ce6) },
       uBottom: { value: new THREE.Color(0xe6eff8) },
@@ -203,8 +211,13 @@ export class GameEngine {
         uniform vec3 uBottom;
         varying vec3 vWorldPos;
         void main() {
-          float h = clamp(normalize(vWorldPos).y * 1.4 + 0.12, 0.0, 1.0);
-          gl_FragColor = vec4(mix(uBottom, uTop, pow(h, 0.72)), 1.0);
+          vec3 dir = normalize(vWorldPos);
+          float h = clamp(dir.y * 1.4 + 0.12, 0.0, 1.0);
+          vec3 skyCol = mix(uBottom, uTop, pow(h, 0.72));
+          vec3 sunDir = normalize(vec3(0.45, 0.72, 0.42));
+          float sunAmt = max(dot(dir, sunDir), 0.0);
+          skyCol += vec3(1.0, 0.92, 0.76) * (pow(sunAmt, 14.0) * 0.24 + pow(sunAmt, 180.0) * 0.75);
+          gl_FragColor = vec4(skyCol, 1.0);
         }
       `,
     });
@@ -226,7 +239,8 @@ export class GameEngine {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.025;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 

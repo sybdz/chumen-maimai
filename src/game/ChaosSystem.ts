@@ -247,10 +247,24 @@ export class ChaosSystem {
     g.add(panRim);
 
     const panHandle = new THREE.Mesh(this.geoBox, this.matDarkIron);
-    panHandle.scale.set(0.68, 0.06, 0.12);
-    panHandle.position.set(0.86, 1.15, 0);
+    panHandle.scale.set(0.36, 0.055, 0.11);
+    panHandle.position.set(0.72, 1.14, 0);
     panHandle.rotation.z = 0.12;
     g.add(panHandle);
+
+    const panGrip = new THREE.Mesh(
+      this.geoCyl,
+      new THREE.MeshStandardMaterial({ color: 0x7c4a26, roughness: 0.68 })
+    );
+    panGrip.rotation.z = Math.PI / 2 - 0.12;
+    panGrip.scale.set(0.085, 0.38, 0.085);
+    panGrip.position.set(1.02, 1.18, 0);
+    g.add(panGrip);
+
+    const tankCollar = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.028, 8, 16), this.matPropane);
+    tankCollar.rotation.x = Math.PI / 2;
+    tankCollar.position.set(-0.34, 0.72, 0);
+    g.add(tankCollar);
 
     // Sizzling maggots visual cluster inside the frying pan
     const panContents = new THREE.Group();
